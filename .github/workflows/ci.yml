@@ -1,4 +1,4 @@
-name: BrowserOps CI
+name: BrowserOps Cloud CI
 
 on:
   push:
@@ -10,23 +10,33 @@ permissions:
   contents: read
 
 concurrency:
-  group: browserops-ci-${{ github.ref }}
+  group: browserops-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   python:
+    name: Python 3.12 · tests and static checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Set up Python
         run: uv python install 3.12
-      - name: Install dependencies
-        run: uv sync --dev
-      - name: Unit tests
+      - name: Install locked dependencies
+        run: uv sync --locked --dev
+      - name: Unit and API integration tests
         run: uv run --no-sync pytest -q
       - name: Ruff
         run: uv run --no-sync ruff check .
       - name: Pyright
         run: uv run --no-sync pyright
+      - name: Validate OpsBench fixtures
+        run: uv run --no-sync python evals/opsbench/validate_tasks.py
+      - name: Compile Python packages
+        run: uv run --no-sync python -m compileall -q packages scripts evals

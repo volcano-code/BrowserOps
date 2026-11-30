@@ -1,65 +1,90 @@
 # BrowserOps
 
-**A secure, reliable, and verifiable enterprise browser-agent platform.**
+**An approval-first browser operations platform for enterprise customer workflows.**
 
-BrowserOps is a downstream integration project built around the pinned upstream
-[Browser Use](https://github.com/browser-use/browser-use) engine. It adds a controlled
-execution layer, policy enforcement, independent verification, durable task execution,
-and a reproducible evaluation suite.
+BrowserOps helps operations teams inspect customer and support-ticket data, prepare follow-up proposals, approve business writes, verify the resulting records, and retain an auditable trail. The first product slice is a CRM + customer-support operations demo.
 
-> **Current status:** Phase 0–1 foundation. No production execution, sandbox isolation,
-> model-provider call, or benchmark result is claimed yet.
+## What works today
 
-## Upstream baseline
+- Deterministic CRM data: 100 synthetic customers.
+- Support-ticket data: 60 synthetic tickets linked to customers.
+- Customer worklist with priority and inactivity filters.
+- Support-ticket filters and customer detail.
+- Browser-based operations dashboard served by FastAPI.
+- Follow-up proposals that do not mutate CRM data.
+- Human approval and rejection workflow.
+- Idempotent approval-bound follow-up creation.
+- Independent postcondition verification against persisted SQLite state.
+- SQLite persistence across demo server restarts.
+- Provider-free API integration tests and GitHub Actions CI.
 
-- Upstream: https://github.com/browser-use/browser-use
-- Version: `1.0.4`
-- Commit: `480d0bd508ce10dcf27a4716f2f87355a08e8372`
-- License: MIT (upstream license and attribution are retained in `THIRD_PARTY_NOTICES.md`)
+**Not implemented yet:** autonomous LLM planning, external CRM connectors, controlled Playwright execution, production authentication/RBAC, isolated browser sandbox, PostgreSQL deployment, and production-grade immutable audit storage. The current UI uses an operator-prepared proposal; it does not claim to be an autonomous AI agent.
 
-BrowserOps does not vendor or silently rewrite the upstream source. It pins the upstream
-package and builds its own adapters and controlled runtime around it.
+## Product workflow
 
-## Development
+1. Filter customers who need attention.
+2. Review their related support tickets.
+3. Submit a follow-up proposal.
+4. Approve or reject the proposal.
+5. On approval, create exactly one follow-up task.
+6. Independently verify the saved customer, title, and status.
+7. Review the follow-up in the operations workspace.
 
-The repository targets Python 3.12 and uses `uv`.
+No business record is created when a proposal is submitted. The demo approval flow is for local evaluation only and is not a substitute for production authentication or role-based access control.
+
+## Run the demo
+
+Requirements: Python 3.12 and uv.
 
 ```bash
-uv sync --dev
+uv sync --locked --dev
 uv run pytest -q
-uv run ruff check .
-uv run pyright
-```
-
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for Linux setup and the local Chromium smoke test.
-
-## Safety boundary
-
-The upstream Browser Use 1.0 agent runs Python in a persistent REPL. A domain allowlist is
-not a sandbox. Do not run untrusted tasks or expose host credentials to that process.
-The controlled Playwright executor and isolated sandbox are planned as separate components;
-they are not implemented in this foundation commit.
-
-## Demo SaaS (Phase 2 in progress)
-
-A deterministic FastAPI CRM/ticketing fixture is available:
-
-```bash
 uv run python -m browserops_demo
 ```
 
-The service binds to `127.0.0.1:3100`. It exposes seeded CRM customers, tickets, and
-idempotent follow-up creation for local development. Its reset endpoint is test-only and
-must not be exposed to untrusted networks.
+Open http://127.0.0.1:3100.
 
-Initial OpsBench fixtures live in `evals/opsbench/`. This is a seed contract, not the
-complete 130-task benchmark.
+The demo database defaults to `.data/browserops-demo.sqlite3`. Override it with `BROWSEROPS_DEMO_DB_PATH`. The dataset uses a fixed reference date so OpsBench tasks remain deterministic.
 
-## Roadmap
+## API
 
-- Phase 0: repository, provenance, scope, development conventions.
-- Phase 1: reproducible Python environment and upstream baseline.
-- Phase 2+: Demo SaaS, durable runtime, controlled actions, policy engine, verifier, UI,
-  OpsBench, security and reliability evaluation.
+- `GET /health`
+- `GET /api/summary`
+- `GET /crm/customers?priority=high&inactive_days=14`
+- `GET /crm/customers/{customer_id}`
+- `GET /tickets?status=open`
+- `GET /approvals`
+- `POST /approvals` (proposal only; requires `Idempotency-Key`)
+- `POST /approvals/{approval_id}/approve`
+- `POST /approvals/{approval_id}/reject`
+- `GET /followups`
 
-See [docs/ROADMAP.md](docs/ROADMAP.md).
+Interactive API documentation is available at http://127.0.0.1:3100/docs.
+
+## Cloud-first development
+
+GitHub is the source of truth for development:
+
+- GitHub Actions runs tests, Ruff, Pyright, and OpsBench validation.
+- Codespaces uses `.devcontainer/devcontainer.json`.
+- Dependabot checks Python and GitHub Actions dependencies.
+- CodeQL scans Python code.
+- Pull requests use the repository review template.
+
+See [docs/CLOUD_DEVELOPMENT.md](docs/CLOUD_DEVELOPMENT.md).
+
+## Upstream foundation
+
+- [Browser Use](https://github.com/browser-use/browser-use) 1.0.4
+- Upstream commit: `480d0bd508ce10dcf27a4716f2f87355a08e8372`
+- License: MIT; attribution is preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+Browser Use remains a comparison baseline. Its persistent Python REPL is not a security sandbox. Do not send untrusted tasks or host secrets through the baseline adapter.
+
+## Architecture and roadmap
+
+- [Product requirements](docs/PRD.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Cloud development](docs/CLOUD_DEVELOPMENT.md)
+- [Roadmap](docs/ROADMAP.md)
+- [OpsBench](evals/opsbench/README.md)

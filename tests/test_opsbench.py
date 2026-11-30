@@ -6,6 +6,7 @@ import pytest
 from evals.opsbench.validate_tasks import validate_tasks
 
 
+
 FIXTURE = Path(__file__).parents[1] / "evals" / "opsbench" / "tasks.v0.json"
 
 

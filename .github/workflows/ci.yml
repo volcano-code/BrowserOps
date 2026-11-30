@@ -28,6 +28,15 @@ jobs:
           cache-dependency-glob: "uv.lock"
       - name: Set up Python
         run: uv python install 3.12
+      - name: Resolve dependency lock
+        run: uv lock
+      - name: Preserve resolved lockfile as a cloud artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: browserops-uv-lock
+          path: uv.lock
+          if-no-files-found: error
+          retention-days: 7
       - name: Install locked dependencies
         run: uv sync --locked --dev
       - name: Unit and API integration tests

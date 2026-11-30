@@ -12,7 +12,7 @@ FIXTURE = Path(__file__).parents[1] / "evals" / "opsbench" / "tasks.v0.json"
 def test_opsbench_fixture_contains_unique_valid_tasks() -> None:
     tasks = validate_tasks(FIXTURE)
     ids = [task["task_id"] for task in tasks]
-    assert len(tasks) == 7
+    assert len(tasks) == 8
     assert len(ids) == len(set(ids))
     assert {task["risk"] for task in tasks} <= {"R0", "R1", "R2", "R3"}
 

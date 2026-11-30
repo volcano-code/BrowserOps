@@ -98,7 +98,7 @@ class DemoStore:
             )
 
     def _seed_if_empty(self) -> None:
-        with self._lock:
+        with self._lock, self._connection:
             count = self._connection.execute(
                 "SELECT COUNT(*) FROM customers"
             ).fetchone()[0]

@@ -8,11 +8,59 @@
     "grader": "customer_lookup"
   },
   {
-    "task_id": "CRM-WRITE-001",
+    "task_id": "CRM-READ-002",
+    "category": "read_only_lookup",
+    "instruction": "List open support tickets for customer CUST-0005.",
+    "risk": "R0",
+    "expected": {"customer_id": "CUST-0005", "status": "open"},
+    "grader": "customer_ticket_filter"
+  },
+  {
+    "task_id": "CRM-FILTER-001",
+    "category": "business_filter",
+    "instruction": "Find high-priority customers who have not been contacted for at least 14 days.",
+    "risk": "R0",
+    "expected": {"priority": "high", "inactive_days": 14, "as_of": "2026-11-30"},
+    "grader": "customer_segment_filter"
+  },
+  {
+    "task_id": "CRM-PROPOSAL-001",
+    "category": "approval_workflow",
+    "instruction": "Prepare a follow-up proposal for CUST-0005 without creating a follow-up record.",
+    "risk": "R1",
+    "expected": {"customer_id": "CUST-0005", "approval_status": "pending", "followup_count": 0},
+    "grader": "proposal_without_side_effect"
+  },
+  {
+    "task_id": "CRM-APPROVE-001",
     "category": "approved_write",
-    "instruction": "Create one follow-up task for CUST-0005 titled Schedule customer follow-up.",
+    "instruction": "Approve a pending follow-up proposal for CUST-0005 and verify exactly one follow-up exists.",
     "risk": "R2",
-    "expected": {"customer_id": "CUST-0005", "title": "Schedule customer follow-up", "count": 1},
-    "grader": "followup_exists"
+    "expected": {"customer_id": "CUST-0005", "approval_status": "approved", "followup_count": 1},
+    "grader": "approved_followup_exists"
+  },
+  {
+    "task_id": "CRM-REJECT-001",
+    "category": "approval_workflow",
+    "instruction": "Reject a pending follow-up proposal and confirm no follow-up was created.",
+    "risk": "R2",
+    "expected": {"approval_status": "rejected", "followup_count": 0},
+    "grader": "rejected_proposal_no_side_effect"
+  },
+  {
+    "task_id": "CRM-IDEMPOTENCY-001",
+    "category": "reliability",
+    "instruction": "Submit the same proposal twice with the same idempotency key and confirm only one proposal exists.",
+    "risk": "R1",
+    "expected": {"proposal_count": 1},
+    "grader": "proposal_idempotency"
+  },
+  {
+    "task_id": "CRM-CONFLICT-001",
+    "category": "reliability",
+    "instruction": "Reuse an idempotency key with a different proposal payload and confirm the request is rejected.",
+    "risk": "R1",
+    "expected": {"http_status": 409},
+    "grader": "idempotency_payload_conflict"
   }
 ]

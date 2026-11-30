@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101827" />
+    <title>BrowserOps · Customer Operations</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="BrowserOps home">
+          <span class="brand-mark">B</span>
+          <span><strong>BrowserOps</strong><small>Operations workspace</small></span>
+        </a>
+        <div class="workspace-label">WORKSPACE</div>
+        <nav class="nav-list" aria-label="Main navigation">
+          <button class="nav-item active" data-view="overview"><span>◫</span> Overview</button>
+          <button class="nav-item" data-view="customers"><span>◎</span> Customers</button>
+          <button class="nav-item" data-view="tickets"><span>▤</span> Support tickets</button>
+          <button class="nav-item" data-view="approvals"><span>◷</span> Approvals <span id="approval-nav-count" class="nav-count">0</span></button>
+          <button class="nav-item" data-view="followups"><span>✓</span> Follow-ups</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <span class="status-dot"></span>
+          <span>Demo environment</span>
+          <small>Deterministic sample data</small>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <div class="eyebrow">CUSTOMER OPERATIONS</div>
+            <h1 id="page-title">Operations overview</h1>
+            <p id="page-description">Review customer health, support activity, and proposed follow-ups.</p>
+          </div>
+          <div class="topbar-actions">
+            <span class="environment-pill"><span class="status-dot"></span> Local demo</span>
+            <button class="button button-quiet" id="refresh-button">↻ Refresh</button>
+          </div>
+        </header>
+
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+        <section id="view-overview" class="view active">
+          <div class="metric-grid">
+            <article class="metric-card"><span>Total customers</span><strong id="metric-customers">—</strong><small>CRM records</small></article>
+            <article class="metric-card"><span>High priority</span><strong id="metric-high">—</strong><small>Customers to review</small></article>
+            <article class="metric-card"><span>Open tickets</span><strong id="metric-tickets">—</strong><small>Need attention</small></article>
+            <article class="metric-card"><span>Pending approvals</span><strong id="metric-approvals">—</strong><small>Awaiting a decision</small></article>
+          </div>
+
+          <div class="section-heading">
+            <div><h2>Customers to review</h2><p>Filter the CRM worklist and prepare a follow-up proposal.</p></div>
+            <button class="button button-secondary" data-view="customers">View all customers →</button>
+          </div>
+          <div class="panel">
+            <div class="toolbar">
+              <label>Priority
+                <select id="overview-priority"><option value="">All priorities</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+              </label>
+              <label>Not contacted for
+                <select id="overview-inactive"><option value="">Any time</option><option value="7">7+ days</option><option value="14" selected>14+ days</option><option value="30">30+ days</option></select>
+              </label>
+            </div>
+            <div class="table-wrap">
+              <table><thead><tr><th>Customer</th><th>Priority</th><th>Last contact</th><th>Owner</th><th>Open tickets</th><th></th></tr></thead><tbody id="overview-customer-rows"><tr><td colspan="6" class="empty">Loading customers…</td></tr></tbody></table>
+            </div>
+          </div>
+          <div class="two-column">
+            <section class="panel">
+              <div class="panel-heading"><div><h3>Pending approvals</h3><p>Writes remain blocked until approved.</p></div><button class="text-button" data-view="approvals">View queue</button></div>
+              <div id="overview-approvals" class="compact-list"><div class="empty">Loading…</div></div>
+            </section>
+            <section class="panel">
+              <div class="panel-heading"><div><h3>Recent follow-ups</h3><p>Verified business records.</p></div><button class="text-button" data-view="followups">View all</button></div>
+              <div id="overview-followups" class="compact-list"><div class="empty">Loading…</div></div>
+            </section>
+          </div>
+        </section>
+
+        <section id="view-customers" class="view">
+          <div class="section-heading"><div><h2>Customer directory</h2><p>Search and filter the deterministic CRM dataset.</p></div></div>
+          <div class="panel">
+            <div class="toolbar">
+              <label>Priority
+                <select id="customer-priority"><option value="">All priorities</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+              </label>
+              <label>Last contact
+                <select id="customer-inactive"><option value="">Any time</option><option value="7">7+ days</option><option value="14">14+ days</option><option value="30">30+ days</option></select>
+              </label>
+              <label class="search-label">Search
+                <input id="customer-search" type="search" placeholder="Name or customer ID" />
+              </label>
+            </div>
+            <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Email</th><th>Priority</th><th>Status</th><th>Last contact</th><th>Owner</th><th></th></tr></thead><tbody id="customer-rows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody></table></div>
+          </div>
+        </section>
+
+        <section id="view-tickets" class="view">
+          <div class="section-heading"><div><h2>Support tickets</h2><p>Review customer-linked issues and their current status.</p></div></div>
+          <div class="panel">
+            <div class="toolbar"><label>Status <select id="ticket-status"><option value="">All statuses</option><option value="open">Open</option><option value="closed">Closed</option></select></label></div>
+            <div class="table-wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Title</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead><tbody id="ticket-rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table></div>
+          </div>
+        </section>
+
+        <section id="view-approvals" class="view">
+          <div class="section-heading"><div><h2>Approval queue</h2><p>Review each proposed write before it changes CRM data.</p></div></div>
+          <div id="approval-list" class="approval-list"><div class="empty">Loading approvals…</div></div>
+        </section>
+
+        <section id="view-followups" class="view">
+          <div class="section-heading"><div><h2>Follow-up tasks</h2><p>Only approved proposals appear here.</p></div></div>
+          <div class="panel"><div class="table-wrap"><table><thead><tr><th>Follow-up</th><th>Customer</th><th>Title</th><th>Status</th><th>Approval</th><th>Created</th></tr></thead><tbody id="followup-rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table></div></div>
+        </section>
+
+        <footer>BrowserOps Demo · Synthetic data · No external CRM is connected</footer>
+      </main>
+    </div>
+    <dialog id="proposal-dialog">
+      <form method="dialog" id="proposal-form">
+        <div class="dialog-header"><div><div class="eyebrow">PROPOSED BUSINESS ACTION</div><h2>Create follow-up proposal</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+        <p class="dialog-intro">This creates an approval request only. No CRM record changes until an authorized operator approves it.</p>
+        <input type="hidden" id="proposal-customer-id" />
+        <label>Customer <input id="proposal-customer-name" readonly /></label>
+        <label>Follow-up title <input id="proposal-title" required minlength="3" maxlength="160" value="Schedule customer follow-up" /></label>
+        <label>Reason <textarea id="proposal-reason" required minlength="3" maxlength="1000">Customer has not been contacted recently. Review open support tickets before the call.</textarea></label>
+        <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button class="button button-primary" id="submit-proposal" type="submit">Submit for approval</button></div>
+      </form>
+    </dialog>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

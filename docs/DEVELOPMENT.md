@@ -2,43 +2,53 @@
 
 ## Requirements
 
-- Linux x86_64 recommended for the target development environment.
-- Python 3.12 and uv.
-- Google Chrome or Chromium for local browser smoke tests.
-- Docker/Podman will be introduced for isolated execution in a later phase.
+- Python 3.12.
+- uv.
+- Git for branch and commit management.
+
+## Cloud-first development
+
+Preferred path: open the repository in GitHub Codespaces. The devcontainer installs Python 3.12 and uv, installs the locked dependencies, and forwards port 3100 privately.
+
+Alternatively, use GitHub Actions for provider-free tests and static checks. No local GPU, paid model API, or production browser account is required for the current demo.
 
 ## Setup
 
 ```bash
-git clone git@github.com:volcano-code/BrowserOps.git
-cd BrowserOps
-git switch browserops/phase0-1
-uv sync --dev
+uv sync --locked --dev
 uv run pytest -q
 uv run ruff check .
 uv run pyright
+uv run python evals/opsbench/validate_tasks.py
 ```
 
-## Baseline test policy
-
-Normal CI must not call a paid model API, create a cloud browser, or require a Browser Use
-Cloud API key. The first tests only check the pinned distribution and provenance guard.
-
-## Local Chromium smoke test
-
-This optional smoke test creates a local Chromium instance explicitly. It does not use the
-default Browser Use Cloud browser. It requires a valid model provider configuration and
-may incur model charges.
+## Run the demo
 
 ```bash
-export BROWSEROPS_MODEL_NAME='your-model-name'
-export BROWSEROPS_MODEL_BASE_URL='https://your-compatible-endpoint/v1'
-export BROWSEROPS_MODEL_API_KEY='your-key'
-uv run python scripts/smoke_browser_use.py --url https://example.com
+uv run python -m browserops_demo
 ```
 
-Only run this against a site you are authorized to access. Browser Use 1.0 executes Python
-in a persistent REPL and is not a security sandbox. Do not use it for untrusted tasks or
-with host credentials. The controlled executor and sandbox are not implemented yet.
+Open http://127.0.0.1:3100. The default SQLite database is `.data/browserops-demo.sqlite3`. Set `BROWSEROPS_DEMO_DB_PATH` to use another location.
 
-See `.env.example` for the optional smoke-test configuration.
+In Codespaces, set `BROWSEROPS_DEMO_HOST=0.0.0.0` if the forwarded port needs to bind to all container interfaces. Keep the forwarded port private.
+
+## Demo workflow
+
+1. Filter the customer worklist.
+2. Select **Propose follow-up** for a customer.
+3. Submit the proposal. This does not create a follow-up.
+4. Open **Approvals** and approve or reject the proposal.
+5. Approved proposals create one follow-up and trigger an independent postcondition check.
+6. Open **Follow-ups** to inspect the saved result.
+
+The demo approval API does not authenticate users. It is a local/cloud development fixture only and must not be exposed as a production business system.
+
+## API and OpenAPI
+
+- Swagger UI: http://127.0.0.1:3100/docs
+- Health: http://127.0.0.1:3100/health
+- Summary: http://127.0.0.1:3100/api/summary
+
+## Browser Use baseline
+
+The optional Browser Use adapter explicitly starts local Chromium, but Browser Use 1.0 executes Python in a persistent REPL and is not a sandbox. Use only trusted, authorized tasks and never pass host secrets. Controlled Playwright execution and isolated browser workers are future milestones.

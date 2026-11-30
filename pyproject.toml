@@ -30,6 +30,7 @@ packages = ["packages/browserops_core", "packages/browserops_demo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -42,9 +43,9 @@ target-version = "py312"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["browserops_core", "browserops_demo"]
+known-first-party = ["browserops_core", "browserops_demo", "evals"]
 
 [tool.pyright]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
-include = ["packages", "scripts"]
+include = ["packages", "scripts", "evals"]

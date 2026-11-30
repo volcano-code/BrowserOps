@@ -1,21 +1,42 @@
-# OpsBench v0
+# OpsBench v0.2
 
-OpsBench is a deterministic task fixture and grading harness for BrowserOps. This first
-increment defines the dataset contract and a small seed suite. It is not yet the planned
-130-task benchmark and no agent success-rate claim is made.
+OpsBench is a deterministic business-task fixture contract for BrowserOps. The current seed set covers the first CRM + support-ticket operations workflow. It is not yet a full browser-agent benchmark and no agent success-rate claim is made.
+
+## Current task set
+
+The fixture `tasks.v0.json` contains eight tasks:
+
+- customer lookup;
+- customer-linked open-ticket retrieval;
+- high-priority and inactivity filtering;
+- proposal creation without a business side effect;
+- approved follow-up creation and verification;
+- rejected proposal with no side effect;
+- idempotent proposal submission;
+- conflicting idempotency-key payload rejection.
 
 ## Task contract
 
-Each task fixture contains:
-- stable task ID and category;
+Each task contains:
+- stable `task_id`;
+- category;
 - natural-language instruction;
-- reset preconditions;
-- expected postconditions;
 - risk class;
+- expected postconditions;
 - grader identifier.
 
-## Current seed tasks
+## Validation
 
-The JSON file contains read-only customer lookup and idempotent follow-up creation tasks.
-The evaluation runner validates task structure and checks the demo SaaS state through its
-read-only API. Browser automation integration is a later milestone.
+```bash
+uv run python evals/opsbench/validate_tasks.py
+uv run pytest tests/test_opsbench.py -q
+```
+
+The validator checks task structure, unique IDs, allowed categories and risk labels, non-empty instructions, expected postconditions, and grader identifiers.
+
+## Limitations
+
+- These are deterministic API/business workflow tasks, not yet browser-execution tasks.
+- The current fixture has no train/dev/held-out split.
+- The grader names are contracts; only the API integration tests currently verify the implemented demo behavior.
+- The benchmark must be expanded and independently graded before publishing success-rate comparisons.

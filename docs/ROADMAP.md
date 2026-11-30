@@ -29,7 +29,7 @@ The roadmap prioritizes a useful customer-operations workflow before adding opti
 - [x] Human approval/rejection.
 - [x] Idempotent approval-bound follow-up creation.
 - [x] Independent follow-up postcondition verification.
-- [ ] Cloud CI fully green on the round-one branch.
+- [x] Cloud CI fully green on the round-one branch (pytest, Ruff, Pyright, OpsBench, compileall).
 - [ ] Codespaces runtime smoke test.
 
 ## Phase 3 — controlled browser execution

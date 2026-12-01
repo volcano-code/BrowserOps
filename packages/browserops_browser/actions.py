@@ -1,5 +1,7 @@
 """Strict, read-only browser action contract."""
 
+# ruff: noqa: I001 -- keep the future import and typing alias explicit for Pyright.
+
 from __future__ import annotations
 
 import typing

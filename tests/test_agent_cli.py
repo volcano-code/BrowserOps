@@ -1,0 +1,60 @@
+"""CLI artifact checks and evaluation schema validation, without model services."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from browserops_agent.__main__ import main, parser
+from browserops_agent.evaluation import EvaluationSuite, load_suite
+from browserops_agent.trace import RunJournal, write_json
+
+
+def test_readonly_suite_has_distinct_tasks_without_expected_answers() -> None:
+    suite = load_suite(Path("evals/opsbench/tasks.readonly.v1.json"))
+    assert len(suite.cases) == 12
+    assert sum(case.split == "development" for case in suite.cases) == 3
+    assert sum(case.split == "held_out" for case in suite.cases) == 9
+    assert {case.task.goal.kind for case in suite.cases} == {
+        "customer_lookup", "customer_segment", "ticket_lookup"
+    }
+    for case in suite.cases:
+        assert set(case.task.model_dump()) == {"task_id", "instruction", "goal"}
+    payload = suite.model_dump()
+    payload["cases"].append(payload["cases"][0])
+    with pytest.raises(ValueError, match="unique"):
+        EvaluationSuite.model_validate(payload)
+
+
+def test_cli_defaults_to_no_external_provider() -> None:
+    args = parser().parse_args(["demo"])
+    assert args.provider == "fixture"
+    assert args.max_steps == 8
+    assert args.timeout_seconds == 90
+
+
+def test_cli_missing_provider_config_makes_no_output(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("BROWSEROPS_MODEL_BASE_URL", raising=False)
+    monkeypatch.delenv("BROWSEROPS_MODEL_NAME", raising=False)
+    output = tmp_path / "not-created"
+    assert main(["demo", "--provider", "compatible", "--output", str(output)]) == 2
+    assert not output.exists()
+
+
+def test_cli_replay_checks_terminal_hash_and_status(tmp_path, capsys) -> None:
+    journal = RunJournal(tmp_path)
+    journal.append("run_started", {"task_id": "fixture"})
+    journal.append("run_finished", {"status": "verified"})
+    run = {"status": "verified", "trace_sha256": journal.last_sha256}
+    write_json(tmp_path / "run.json", run)
+    assert main(["replay", str(journal.path)]) == 0
+    assert json.loads(capsys.readouterr().out)["journal_integrity"] == "verified"
+    run["status"] = "completed_unverified"
+    write_json(tmp_path / "run.json", run)
+    assert main(["replay", str(journal.path)]) == 2
+    run["status"] = "verified"
+    run["trace_sha256"] = "f" * 64
+    write_json(tmp_path / "run.json", run)
+    assert main(["replay", str(journal.path)]) == 2

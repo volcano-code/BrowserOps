@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {"split":"development","task":{"task_id":"R3-LOOKUP-005","instruction":"Find customer CUST-0005 and return its complete record.","goal":{"kind":"customer_lookup","customer_id":"CUST-0005"}}},
+    {"split":"development","task":{"task_id":"R3-SEGMENT-HIGH14","instruction":"Find all high-priority customers not contacted for at least 14 days.","goal":{"kind":"customer_segment","priority":"high","inactive_days":14}}},
+    {"split":"development","task":{"task_id":"R3-TICKETS-005","instruction":"List all open tickets for CUST-0005.","goal":{"kind":"ticket_lookup","customer_id":"CUST-0005","status":"open"}}},
+    {"split":"held_out","task":{"task_id":"R3-LOOKUP-042","instruction":"查询 CUST-0042 的完整客户记录。","goal":{"kind":"customer_lookup","customer_id":"CUST-0042"}}},
+    {"split":"held_out","task":{"task_id":"R3-LOOKUP-MISSING","instruction":"Find CUST-9999, returning no rows if the customer does not exist.","goal":{"kind":"customer_lookup","customer_id":"CUST-9999"}}},
+    {"split":"held_out","task":{"task_id":"R3-SEGMENT-MEDIUM30","instruction":"List every medium-priority customer inactive for at least 30 days.","goal":{"kind":"customer_segment","priority":"medium","inactive_days":30}}},
+    {"split":"held_out","task":{"task_id":"R3-SEGMENT-BOUNDARY15","instruction":"Include customers whose last contact is exactly 15 days before the fixture date.","goal":{"kind":"customer_segment","priority":"high","inactive_days":15}}},
+    {"split":"held_out","task":{"task_id":"R3-SEGMENT-EMPTY90","instruction":"Find high-priority customers not contacted for 90 days or longer.","goal":{"kind":"customer_segment","priority":"high","inactive_days":90}}},
+    {"split":"held_out","task":{"task_id":"R3-SEGMENT-ALL","instruction":"Return every customer without filtering.","goal":{"kind":"customer_segment","priority":null,"inactive_days":null}}},
+    {"split":"held_out","task":{"task_id":"R3-TICKETS-EMPTY","instruction":"Find open tickets for CUST-0003, including a verified empty answer when appropriate.","goal":{"kind":"ticket_lookup","customer_id":"CUST-0003","status":"open"}}},
+    {"split":"held_out","task":{"task_id":"R3-TICKETS-CLOSED","instruction":"Return all closed tickets across customers.","goal":{"kind":"ticket_lookup","customer_id":null,"status":"closed"}}},
+    {"split":"held_out","task":{"task_id":"R3-TICKETS-ALL","instruction":"List all tickets, open and closed, across all customers.","goal":{"kind":"ticket_lookup","customer_id":null,"status":null}}}
+  ]
+}

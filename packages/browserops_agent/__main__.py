@@ -1,0 +1,128 @@
+"""Run a bounded read-only agent, an isolated demo, or the regression suite."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import uuid
+from pathlib import Path
+
+from browserops_browser import ControlledBrowserSession
+
+from .contracts import AgentTask, CustomerSegmentGoal, RunLimits
+from .demo import DemoSandbox
+from .evaluation import evaluate, load_suite
+from .fixture import FixtureGateway
+from .gateway import GatewayConfig, GatewayError, ModelGateway, OpenAICompatibleGateway
+from .grader import DemoReadOnlyGrader
+from .runtime import ReadOnlyAgent
+from .tools import ReadOnlyToolRegistry
+from .trace import verify_journal
+
+
+def _gateway(provider: str) -> ModelGateway:
+    return FixtureGateway() if provider == "fixture" else OpenAICompatibleGateway(
+        GatewayConfig.from_env()
+    )
+
+
+def _task(path: str | None) -> AgentTask:
+    if path is not None:
+        return AgentTask.model_validate_json(Path(path).read_text(encoding="utf-8"))
+    return AgentTask(
+        task_id="demo-high-inactive-14",
+        instruction="Find all high-priority customers not contacted for at least 14 days.",
+        goal=CustomerSegmentGoal(priority="high", inactive_days=14),
+    )
+
+
+async def _run_one(
+    task: AgentTask, origin: str, output: Path, gateway: ModelGateway,
+    database: str | Path | None, limits: RunLimits,
+) -> int:
+    async with ControlledBrowserSession({origin}, output) as session:
+        result = await ReadOnlyAgent(gateway, limits).run(
+            task, ReadOnlyToolRegistry(session, origin), artifact_dir=output,
+            grader=DemoReadOnlyGrader(database) if database else None,
+        )
+    print(json.dumps({**result.to_dict(), "artifacts": str(output.resolve())}, indent=2))
+    # Unverified completion is deliberately distinct in process exit status.
+    if result.status == "verified":
+        return 0
+    return 3 if result.status == "completed_unverified" else 1
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description=__doc__)
+    commands = result.add_subparsers(dest="command", required=True)
+    for name in ("demo", "run", "eval"):
+        command = commands.add_parser(name)
+        command.add_argument("--provider", choices=("fixture", "compatible"), default="fixture")
+        command.add_argument("--output", type=Path)
+        command.add_argument("--max-steps", type=int, default=8)
+        command.add_argument("--timeout-seconds", type=float, default=90.0)
+        if name != "eval":
+            command.add_argument("--task", required=name == "run")
+        else:
+            command.add_argument(
+                "--suite", type=Path, default=Path("evals/opsbench/tasks.readonly.v1.json")
+            )
+        if name == "run":
+            command.add_argument("--origin", required=True)
+            command.add_argument(
+                "--database", help="SQLite file actually served by this origin; omit if unavailable"
+            )
+    replay = commands.add_parser("replay")
+    replay.add_argument("journal", type=Path)
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "replay":
+            events = verify_journal(args.journal)
+            run_file = args.journal.parent / "run.json"
+            run = json.loads(run_file.read_text(encoding="utf-8"))
+            if run.get("trace_sha256") != events[-1]["sha256"]:
+                raise ValueError("run.json does not reference the verified terminal event")
+            terminal = events[-1]["payload"]
+            if not isinstance(terminal, dict) or run.get("status") != terminal.get("status"):
+                raise ValueError("run.json status disagrees with the terminal event")
+            print(json.dumps({
+                "events": len(events), "status": run["status"],
+                "trace_sha256": events[-1]["sha256"], "journal_integrity": "verified",
+            }, indent=2))
+            return 0
+        limits = RunLimits(max_steps=args.max_steps, timeout_seconds=args.timeout_seconds)
+        gateway = _gateway(args.provider)
+        output = args.output or Path("artifacts") / f"{args.command}-{uuid.uuid4().hex[:12]}"
+        output.mkdir(parents=True, exist_ok=False)
+        if args.command == "run":
+            return asyncio.run(_run_one(
+                _task(args.task), args.origin, output, gateway, args.database, limits
+            ))
+        with DemoSandbox(output / "demo-server") as sandbox:
+            if args.command == "demo":
+                return asyncio.run(_run_one(
+                    _task(args.task), sandbox.origin, output, gateway, sandbox.database_path, limits
+                ))
+            report = asyncio.run(evaluate(
+                load_suite(args.suite), gateway, provider=args.provider, origin=sandbox.origin,
+                database_path=sandbox.database_path, output=output, limits=limits,
+            ))
+            summary = {key: value for key, value in report.items() if key != "runs"}
+            print(json.dumps(summary, indent=2))
+            return 0 if report["verified"] == report["total"] else 1
+    except GatewayError as exc:
+        print(f"Model gateway configuration/request failed: {exc.code}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, TimeoutError) as exc:
+        print(f"Run could not start or artifact validation failed: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

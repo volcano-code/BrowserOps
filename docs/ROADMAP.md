@@ -29,17 +29,18 @@ The roadmap prioritizes a useful customer-operations workflow before adding opti
 - [x] Human approval/rejection.
 - [x] Idempotent approval-bound follow-up creation.
 - [x] Independent follow-up postcondition verification.
-- [x] Cloud CI fully green on the round-one branch (pytest, Ruff, Pyright, OpsBench, compileall).
-- [ ] Codespaces runtime smoke test.
+- [x] Cloud CI for the round-one branch.
 
-## Phase 3 — controlled browser execution
+## Phase 3 — controlled browser execution (Round 2)
 
-- [ ] Add Playwright executor with typed allowlisted actions.
-- [ ] Browser context isolation and artifact capture.
-- [ ] Read-only BrowserOps task runner against the demo UI.
-- [ ] Keep Browser Use as baseline comparator.
+- [x] Playwright typed action schema.
+- [x] Per-run BrowserContext and page lifecycle.
+- [x] Same-origin request guard.
+- [x] Read-only action runner with step budget.
+- [x] Action evidence and screenshot hashing.
+- [x] Cloud Chromium E2E tests (pending first green run on Round 2 branch).
 
-## Phase 4 — agent decision loop
+## Phase 4 — model-backed Agent decision loop
 
 - [ ] Model gateway with capability metadata.
 - [ ] Single-agent planner and bounded action loop.
@@ -54,17 +55,17 @@ The roadmap prioritizes a useful customer-operations workflow before adding opti
 - [ ] Rootless browser worker and network egress policy.
 - [ ] Durable operation ledger and unknown-outcome handling.
 - [ ] PostgreSQL and Alembic migrations.
-- [ ] Durable runtime only when long-running workflow requirements justify it.
+- [ ] Temporal only if measured durability needs justify it.
 
 ## Phase 6 — evidence, evaluation, and deployment
 
-- [ ] Evidence artifacts and audit export.
-- [ ] Expand OpsBench to 30–50 high-quality business tasks.
+- [ ] Durable evidence artifacts and audit export.
+- [ ] Expand OpsBench to 30–50 high-quality tasks.
 - [ ] Independent graders and held-out test split.
 - [ ] Browser Use baseline and Playwright deterministic baseline.
 - [ ] Failure injection and security tests.
 - [ ] Docker Compose deployment and GitHub Release.
 
-## Deferred research
+## Technology integration policy
 
-Stagehand, WebMCP, MCP server exposure, A2A, multi-agent orchestration, Computer Use, OpenShell, and Agentic RL remain optional research directions. Add them only when a measured product requirement justifies the integration.
+See [Technology Adoption Matrix](TECHNOLOGY_ADOPTION_MATRIX.md). Hermes Agent is an external orchestrator candidate through MCP, not a second embedded runtime. Stagehand, WebMCP, A2A, Computer Use, OpenShell, and Agentic RL are introduced only when a benchmark or product requirement justifies them.

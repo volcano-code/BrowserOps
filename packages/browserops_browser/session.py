@@ -169,7 +169,11 @@ class ControlledBrowserSession:
             await page.locator(action.selector).select_option(action.value)
             await page.wait_for_load_state("networkidle", timeout=self.timeout_ms)
             text = await page.locator("body").inner_text()
-            self._record("select_option", f"selector={action.selector}; value={action.value}", text[:20_000])
+            self._record(
+                "select_option",
+                f"selector={action.selector}; value={action.value}",
+                text[:20_000],
+            )
             return {"selector": action.selector, "selected": action.value}
 
         if action.type == "screenshot":

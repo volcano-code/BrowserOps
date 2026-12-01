@@ -73,6 +73,18 @@ class ControlledBrowserSession:
         if origin not in self.allowed_origins:
             raise NavigationBlocked(f"origin {origin!r} is not allowlisted")
 
+    async def _guard_request(self, route) -> None:
+        try:
+            self._assert_allowed(route.request.url)
+        except ValueError:
+            # Non-HTTP resources such as data: URLs are not needed by this demo.
+            await route.abort()
+            return
+        except NavigationBlocked:
+            await route.abort()
+            return
+        await route.continue_()
+
     async def __aenter__(self) -> ControlledBrowserSession:
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
         self._playwright = await async_playwright().start()
@@ -81,6 +93,7 @@ class ControlledBrowserSession:
             accept_downloads=False,
             service_workers="block",
         )
+        await self._context.route("**/*", self._guard_request)
         self.page = await self._context.new_page()
         self.page.set_default_timeout(self.timeout_ms)
         return self
@@ -102,9 +115,17 @@ class ControlledBrowserSession:
             raise RuntimeError("browser session is not started")
         return self.page
 
-    def _record(self, action_type: str, summary: str, payload: str | None = None) -> None:
+    def _record(
+        self,
+        action_type: str,
+        summary: str,
+        payload: str | None = None,
+        result_sha256: str | None = None,
+    ) -> None:
         page = self._require_page()
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest() if payload else None
+        digest = result_sha256 or (
+            hashlib.sha256(payload.encode("utf-8")).hexdigest() if payload else None
+        )
         self.evidence.append(
             ActionEvidence(
                 action_type=action_type,
@@ -146,6 +167,7 @@ class ControlledBrowserSession:
             assert action.selector is not None and action.value is not None
             # select_option changes only a local UI filter; it does not submit business data.
             await page.locator(action.selector).select_option(action.value)
+            await page.wait_for_load_state("networkidle", timeout=self.timeout_ms)
             text = await page.locator("body").inner_text()
             self._record("select_option", f"selector={action.selector}; value={action.value}", text[:20_000])
             return {"selector": action.selector, "selected": action.value}
@@ -154,7 +176,7 @@ class ControlledBrowserSession:
             path = self.artifact_dir / f"step-{len(self.evidence) + 1:03d}.png"
             await page.screenshot(path=str(path), full_page=True)
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            self._record("screenshot", str(path), digest)
+            self._record("screenshot", str(path), result_sha256=digest)
             return {"artifact": str(path), "sha256": digest}
 
         raise ValueError(f"unsupported action: {action.type}")

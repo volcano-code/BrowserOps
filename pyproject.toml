@@ -11,6 +11,7 @@ dependencies = [
     "pydantic-settings>=2.7,<3",
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.34,<1",
+    "playwright>=1.55,<2",
 ]
 
 [dependency-groups]
@@ -26,7 +27,7 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["packages/browserops_core", "packages/browserops_demo"]
+packages = ["packages/browserops_core", "packages/browserops_demo", "packages/browserops_browser"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

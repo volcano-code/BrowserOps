@@ -10,27 +10,29 @@ BrowserOps helps operations teams inspect customer and support-ticket data, prep
 - Support-ticket data: 60 synthetic tickets linked to customers.
 - Customer worklist with priority and inactivity filters.
 - Support-ticket filters and customer detail.
-- Browser-based operations dashboard served by FastAPI.
-- Follow-up proposals that do not mutate CRM data.
+- Browser-based operations workspace served by FastAPI.
+- SQLite persistence for customer, ticket, approval, and follow-up records.
+- Follow-up proposals that do not mutate CRM business data.
 - Human approval and rejection workflow.
 - Idempotent approval-bound follow-up creation.
 - Independent postcondition verification against persisted SQLite state.
-- SQLite persistence across demo server restarts.
-- Provider-free API integration tests and GitHub Actions CI.
+- A controlled Playwright read-only executor with typed actions, per-run browser context, origin allowlist, and evidence records (Round 2).
+- A bounded deterministic browser task runner; it is not yet an LLM-driven autonomous agent.
+- Provider-free API and browser integration tests in GitHub Actions.
 
-**Not implemented yet:** autonomous LLM planning, external CRM connectors, controlled Playwright execution, production authentication/RBAC, isolated browser sandbox, PostgreSQL deployment, and production-grade immutable audit storage. The current UI uses an operator-prepared proposal; it does not claim to be an autonomous AI agent.
+**Not implemented yet:** autonomous LLM planning, external CRM connectors, production authentication/RBAC, hardened network/OS sandbox, PostgreSQL deployment, production-grade immutable audit storage, and production multi-tenant deployment.
 
 ## Product workflow
 
-1. Filter customers who need attention.
-2. Review their related support tickets.
-3. Submit a follow-up proposal.
-4. Approve or reject the proposal.
-5. On approval, create exactly one follow-up task.
-6. Independently verify the saved customer, title, and status.
-7. Review the follow-up in the operations workspace.
+1. User filters customers who need attention.
+2. User reviews related support tickets.
+3. User submits a follow-up proposal.
+4. An operator approves or rejects the proposal.
+5. An approved proposal creates exactly one follow-up task.
+6. The system independently verifies the saved customer, title, and status.
+7. The operator reviews the saved result and audit state.
 
-No business record is created when a proposal is submitted. The demo approval flow is for local evaluation only and is not a substitute for production authentication or role-based access control.
+The browser executor can now read the CRM UI and change local filter controls, but cannot submit business writes. The demo approval API is for local/cloud evaluation only and is not a substitute for production authentication or RBAC.
 
 ## Run the demo
 
@@ -44,47 +46,32 @@ uv run python -m browserops_demo
 
 Open http://127.0.0.1:3100.
 
-The demo database defaults to `.data/browserops-demo.sqlite3`. Override it with `BROWSEROPS_DEMO_DB_PATH`. The dataset uses a fixed reference date so OpsBench tasks remain deterministic.
+## Controlled browser executor
 
-## API
+Install Chromium and run the browser integration suite:
 
-- `GET /health`
-- `GET /api/summary`
-- `GET /crm/customers?priority=high&inactive_days=14`
-- `GET /crm/customers/{customer_id}`
-- `GET /tickets?status=open`
-- `GET /approvals`
-- `POST /approvals` (proposal only; requires `Idempotency-Key`)
-- `POST /approvals/{approval_id}/approve`
-- `POST /approvals/{approval_id}/reject`
-- `GET /followups`
+```bash
+uv run playwright install --with-deps chromium
+uv run pytest tests/test_browser_executor.py -q
+```
 
-Interactive API documentation is available at http://127.0.0.1:3100/docs.
+The executor only accepts `navigate`, `observe`, `read_text`, `select_option`, and `screenshot`. It rejects unapproved origins and records action evidence. This is an application-level control, not a hardened OS/network sandbox. Do not run untrusted sites or production credentials through it yet.
 
 ## Cloud-first development
 
-GitHub is the source of truth for development:
+GitHub is the source of truth. GitHub Actions runs tests, browser integration checks, Ruff, Pyright, OpsBench validation, and CodeQL. Codespaces uses `.devcontainer/devcontainer.json`; Dependabot checks dependencies.
 
-- GitHub Actions runs tests, Ruff, Pyright, and OpsBench validation.
-- Codespaces uses `.devcontainer/devcontainer.json`.
-- Dependabot checks Python and GitHub Actions dependencies.
-- CodeQL scans Python code.
-- Pull requests use the repository review template.
-
-See [docs/CLOUD_DEVELOPMENT.md](docs/CLOUD_DEVELOPMENT.md).
+See:
+- [Product requirements](docs/PRD.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Cloud development](docs/CLOUD_DEVELOPMENT.md)
+- [Round 2 browser executor](docs/ROUND2.md)
+- [Technology adoption matrix](docs/TECHNOLOGY_ADOPTION_MATRIX.md)
+- [Roadmap](docs/ROADMAP.md)
+- [OpsBench](evals/opsbench/README.md)
 
 ## Upstream foundation
 
 - [Browser Use](https://github.com/browser-use/browser-use) 1.0.4
 - Upstream commit: `480d0bd508ce10dcf27a4716f2f87355a08e8372`
 - License: MIT; attribution is preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-
-Browser Use remains a comparison baseline. Its persistent Python REPL is not a security sandbox. Do not send untrusted tasks or host secrets through the baseline adapter.
-
-## Architecture and roadmap
-
-- [Product requirements](docs/PRD.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Cloud development](docs/CLOUD_DEVELOPMENT.md)
-- [Roadmap](docs/ROADMAP.md)
-- [OpsBench](evals/opsbench/README.md)

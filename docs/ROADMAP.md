@@ -1,71 +1,79 @@
 # BrowserOps roadmap
 
-The roadmap prioritizes a useful customer-operations workflow before adding optional frameworks.
+The roadmap prioritizes a measurable customer-operations workflow. Checked items
+describe implemented scope; model quality and production readiness require their
+own evidence.
 
 ## Phase 0 — repository and provenance
 
-- [x] Create downstream repository.
-- [x] Pin Browser Use 1.0.4 and record upstream commit.
-- [x] Preserve upstream MIT notice.
-- [x] Define safety boundary.
+- [x] Downstream repository and upstream MIT attribution.
+- [x] Browser Use 1.0.4 pin and recorded upstream commit.
+- [x] Explicit product and execution boundaries.
 
-## Phase 1 — cloud-first engineering foundation
+## Phase 1 — cloud development foundation
 
-- [x] Python 3.12 / uv project and lockfile.
-- [x] GitHub Actions CI for tests, lint, type checking, and fixture validation.
-- [x] Codespaces devcontainer.
-- [x] Dependabot configuration.
-- [x] CodeQL workflow.
+- [x] Python 3.12, uv project, and dependency lockfile.
+- [x] GitHub Actions tests, lint, type checking, and fixture validation.
+- [x] Codespaces devcontainer, Dependabot, and CodeQL workflows.
 - [x] PR and issue templates.
 
-## Phase 2 — CRM + support demo vertical slice
+## Phase 2 — CRM and support demo
 
-- [x] Deterministic customer and ticket fixtures.
-- [x] SQLite persistence for demo and CI.
-- [x] Customer worklist filters and customer detail.
-- [x] Support-ticket filters.
-- [x] Browser-based operations workspace.
-- [x] Follow-up proposal separated from business write.
-- [x] Human approval/rejection.
-- [x] Idempotent approval-bound follow-up creation.
-- [x] Independent follow-up postcondition verification.
-- [x] Cloud CI for the round-one branch.
+- [x] Deterministic customer/ticket fixtures and SQLite persistence.
+- [x] Customer filters, details, support tickets, and browser workspace.
+- [x] Follow-up proposals separated from business writes.
+- [x] Demo approval/rejection, idempotent writes, and follow-up verification.
+- [x] Round 1 cloud integration checks.
 
 ## Phase 3 — controlled browser execution (Round 2)
 
-- [x] Playwright typed action schema.
-- [x] Per-run BrowserContext and page lifecycle.
-- [x] Same-origin request guard.
-- [x] Read-only action runner with step budget.
-- [x] Action evidence and screenshot hashing.
-- [x] Cloud Chromium E2E tests (pending first green run on Round 2 branch).
+- [x] Typed Playwright actions and per-run BrowserContext lifecycle.
+- [x] Origin guard and deterministic runner with step limit.
+- [x] Action evidence, screenshots, and content hashes.
+- [x] Chromium E2E tests validated on the Round 2 branch.
 
-## Phase 4 — model-backed Agent decision loop
+## Phase 4 — bounded read-only agent (Round 3)
 
-- [ ] Model gateway with capability metadata.
-- [ ] Single-agent planner and bounded action loop.
-- [ ] Context builder and structured action schema.
-- [ ] Cost, step, and time budgets.
-- [ ] No autonomous write actions before policy and approval gates.
+- [x] Strict typed goals, decisions, rows, and complete answers.
+- [x] Bounded context builder with explicit untrusted observation labels.
+- [x] Single-agent observe/decide/act loop and narrow domain tool registry.
+- [x] Explicit compatible model gateway, offline adapter tests, and fixture provider.
+- [x] Step/time/context/output limits and reported-token stopping threshold.
+- [x] Grounded completion checks and independent same-database read-only grader.
+- [x] Path/query/method/filter policy, blocked redirects, and blocked WebSockets.
+- [x] Local event journals, run summaries, browser evidence, and replay integrity checks.
+- [x] Executable read-only evaluation suite and failure-path tests.
+- [x] CLI commands for isolated demo, existing demo, evaluation, and replay.
+- [ ] Validate an explicitly configured real model on a fixed suite and code revision.
+- [ ] Measure live-model reliability, prompt-injection behavior, latency, and cost.
 
-## Phase 5 — production-grade safety and reliability
+Fixture-provider success validates the integrated execution and grading path. It is
+not a language-model benchmark. Round 3 does not expose autonomous writes or claim
+general website autonomy.
+
+## Phase 5 — authenticated policy and approved execution
 
 - [ ] Authentication, workspace isolation, and RBAC.
-- [ ] Policy engine and immutable approval payload binding.
-- [ ] Rootless browser worker and network egress policy.
-- [ ] Durable operation ledger and unknown-outcome handling.
-- [ ] PostgreSQL and Alembic migrations.
-- [ ] Temporal only if measured durability needs justify it.
+- [ ] Bind approvals to immutable operation payloads and relevant user authority.
+- [ ] Rootless isolated browser worker with independent network egress policy.
+- [ ] Durable operation ledger, unknown-outcome verification, and safe retry semantics.
+- [ ] Enable a narrow approved-write agent path only after those gates are enforced.
+- [ ] PostgreSQL and migrations when shared deployment requires them.
 
-## Phase 6 — evidence, evaluation, and deployment
+## Phase 6 — broader evaluation and release
 
-- [ ] Durable evidence artifacts and audit export.
-- [ ] Expand OpsBench to 30–50 high-quality tasks.
-- [ ] Independent graders and held-out test split.
-- [ ] Browser Use baseline and Playwright deterministic baseline.
-- [ ] Failure injection and security tests.
-- [ ] Docker Compose deployment and GitHub Release.
+- [ ] Expand high-quality business tasks and version their acceptance contracts.
+- [ ] Preserve a truly unseen suite for live-model comparison; public fixture splits
+      alone are not evidence of model generalization.
+- [ ] Compare the controlled agent with pinned Browser Use and deterministic baselines.
+- [ ] Add external-connector verification, more failure injection, and isolation tests.
+- [ ] Durable evidence storage, access controls, retention, and audit export.
+- [ ] Deployable packaging, release validation, and operational monitoring.
+- [ ] Introduce a durable workflow engine only when measured recovery needs justify it.
 
 ## Technology integration policy
 
-See [Technology Adoption Matrix](TECHNOLOGY_ADOPTION_MATRIX.md). Hermes Agent is an external orchestrator candidate through MCP, not a second embedded runtime. Stagehand, WebMCP, A2A, Computer Use, OpenShell, and Agentic RL are introduced only when a benchmark or product requirement justifies them.
+See [Technology Adoption Matrix](TECHNOLOGY_ADOPTION_MATRIX.md). Hermes remains an
+external orchestrator candidate through a future narrow MCP boundary. Additional
+orchestrators, browser adapters, Computer Use, and learning infrastructure need a
+specific product requirement and evaluation before adoption.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import socket
 import threading
 import time
@@ -7,7 +8,6 @@ from collections.abc import Iterator
 
 import pytest
 import uvicorn
-from playwright.async_api import async_playwright
 
 from browserops_browser.actions import BrowserAction
 from browserops_browser.runner import BoundedReadOnlyRunner
@@ -17,9 +17,9 @@ from browserops_demo.app import app
 
 @pytest.fixture
 def demo_server() -> Iterator[str]:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
 
     config = uvicorn.Config(
         app,
@@ -29,24 +29,27 @@ def demo_server() -> Iterator[str]:
         access_log=False,
     )
     server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if server.started:
             break
         if not thread.is_alive():
+            sock.close()
             raise RuntimeError("demo server stopped before startup")
         time.sleep(0.05)
     if not server.started:
         server.should_exit = True
         thread.join(timeout=3)
+        sock.close()
         raise RuntimeError("demo server did not start")
     try:
         yield f"http://127.0.0.1:{port}"
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+        sock.close()
 
 
 def test_browser_action_contract_rejects_unlisted_actions() -> None:
@@ -56,6 +59,7 @@ def test_browser_action_contract_rejects_unlisted_actions() -> None:
         BrowserAction.model_validate({"type": "navigate"}).validate_shape()
 
 
+@pytest.mark.browser
 @pytest.mark.asyncio
 async def test_controlled_browser_reads_crm_and_records_evidence(
     demo_server: str, tmp_path
@@ -87,6 +91,7 @@ async def test_controlled_browser_reads_crm_and_records_evidence(
         assert list(tmp_path.glob("step-005.png"))
 
 
+@pytest.mark.browser
 @pytest.mark.asyncio
 async def test_controlled_browser_blocks_unapproved_origin(tmp_path) -> None:
     async with ControlledBrowserSession(
@@ -94,32 +99,33 @@ async def test_controlled_browser_blocks_unapproved_origin(tmp_path) -> None:
         artifact_dir=tmp_path,
     ) as session:
         with pytest.raises(NavigationBlocked):
-            await session.execute(
-                BrowserAction(type="navigate", url="https://example.org/")
-            )
+            await session.execute(BrowserAction(type="navigate", url="https://example.org/"))
 
 
 @pytest.mark.asyncio
-async def test_runner_enforces_step_budget(tmp_path) -> None:
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True)
-        context = await browser.new_context()
-        page = await context.new_page()
-        session = ControlledBrowserSession(
-            allowed_origins={"http://127.0.0.1"},
-            artifact_dir=tmp_path,
+async def test_runner_enforces_step_budget_without_starting_browser(tmp_path) -> None:
+    session = ControlledBrowserSession({"http://127.0.0.1"}, tmp_path)
+    with pytest.raises(ValueError, match="maximum"):
+        await BoundedReadOnlyRunner(max_steps=1).run(
+            session,
+            [BrowserAction(type="observe"), BrowserAction(type="observe")],
         )
-        session.page = page
-        try:
-            runner = BoundedReadOnlyRunner(max_steps=1)
-            with pytest.raises(ValueError, match="maximum"):
-                await runner.run(
-                    session,
-                    [
-                        BrowserAction(type="observe"),
-                        BrowserAction(type="observe"),
-                    ],
-                )
-        finally:
-            await context.close()
-            await browser.close()
+
+
+@pytest.mark.asyncio
+async def test_runner_cancels_a_slow_action_at_total_deadline() -> None:
+    cancelled = asyncio.Event()
+
+    class SlowSession:
+        async def execute(self, action):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    with pytest.raises(TimeoutError):
+        await BoundedReadOnlyRunner(timeout_seconds=0.01).run(
+            SlowSession(),
+            [BrowserAction(type="observe")],  # type: ignore[arg-type]
+        )
+    assert cancelled.is_set()

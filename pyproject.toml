@@ -12,6 +12,7 @@ dependencies = [
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.34,<1",
     "playwright>=1.55,<2",
+    "httpx>=0.28,<1",
 ]
 
 [dependency-groups]
@@ -27,12 +28,13 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["packages/browserops_core", "packages/browserops_demo", "packages/browserops_browser"]
+packages = ["packages/browserops_core", "packages/browserops_demo", "packages/browserops_browser", "packages/browserops_agent"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers"
+markers = ["browser: requires an installed Chromium browser"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
@@ -44,7 +46,7 @@ target-version = "py312"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["browserops_core", "browserops_demo", "browserops_browser", "evals"]
+known-first-party = ["browserops_core", "browserops_demo", "browserops_browser", "browserops_agent", "evals"]
 known-third-party = ["playwright", "pydantic", "pytest", "uvicorn"]
 
 [tool.pyright]

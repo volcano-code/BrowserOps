@@ -1,77 +1,166 @@
 # BrowserOps
 
-**An approval-first browser operations platform for enterprise customer workflows.**
+**Controlled, verifiable browser operations for customer workflows.**
 
-BrowserOps helps operations teams inspect customer and support-ticket data, prepare follow-up proposals, approve business writes, verify the resulting records, and retain an auditable trail. The first product slice is a CRM + customer-support operations demo.
+BrowserOps combines a synthetic CRM and support workspace with a bounded read-only
+agent. The agent receives a typed business goal and a natural-language instruction,
+chooses from a small tool registry, reads data through Playwright, and returns
+structured records. An independent SQLite grader can check the answer and confirm
+that the demo's business state is unchanged.
+
+The separate demo application also implements follow-up proposals, approval and
+rejection, idempotent follow-up creation, and saved-record verification. Those write
+APIs are **not exposed to the Round 3 agent**.
 
 ## What works today
 
-- Deterministic CRM data: 100 synthetic customers.
-- Support-ticket data: 60 synthetic tickets linked to customers.
-- Customer worklist with priority and inactivity filters.
-- Support-ticket filters and customer detail.
-- Browser-based operations workspace served by FastAPI.
-- SQLite persistence for customer, ticket, approval, and follow-up records.
-- Follow-up proposals that do not mutate CRM business data.
-- Human approval and rejection workflow.
-- Idempotent approval-bound follow-up creation.
-- Independent postcondition verification against persisted SQLite state.
-- A controlled Playwright read-only executor with typed actions, per-run browser context, origin allowlist, and evidence records (Round 2).
-- A bounded deterministic browser task runner; it is not yet an LLM-driven autonomous agent.
-- Provider-free API and browser integration tests in GitHub Actions.
+| Area | Implemented scope |
+|---|---|
+| Demo | FastAPI workspace, SQLite persistence, 100 synthetic customers and 60 linked tickets |
+| Agent | Single-agent observe/decide/act loop, strict decisions, bounded context and execution |
+| Planning providers | Deterministic fixture provider; optional OpenAI-compatible Chat Completions adapter |
+| Tools | Customer lookup, customer filtering, ticket filtering, page observation, screenshots |
+| Browser controls | Fresh context, origin/path/query/method policy, approved filter controls, redirect and WebSocket blocking |
+| Verification | Complete answer records grounded in observations; optional independent read-only database grading |
+| Evidence | Per-run event journal, run summary, browser evidence, blocked requests, requested screenshots |
+| Evaluation | Executable read-only OpsBench suite, failure tests, adapter tests, real Chromium integration tests |
 
-**Not implemented yet:** autonomous LLM planning, external CRM connectors, production authentication/RBAC, hardened network/OS sandbox, PostgreSQL deployment, production-grade immutable audit storage, and production multi-tenant deployment.
+The fixture provider is a deterministic integration baseline, **not an LLM**. It
+plans from the typed goal and copies browser observations. Passing its evaluation
+does not establish a real model's planning quality, instruction following, or
+resistance to prompt injection. No production deployment, arbitrary-site autonomy,
+external CRM connection, or paid-model validation is implied.
 
-## Product workflow
+## Quick start: an independently checked run
 
-1. User filters customers who need attention.
-2. User reviews related support tickets.
-3. User submits a follow-up proposal.
-4. An operator approves or rejects the proposal.
-5. An approved proposal creates exactly one follow-up task.
-6. The system independently verifies the saved customer, title, and status.
-7. The operator reviews the saved result and audit state.
-
-The browser executor can now read the CRM UI and change local filter controls, but cannot submit business writes. The demo approval API is for local/cloud evaluation only and is not a substitute for production authentication or RBAC.
-
-## Run the demo
-
-Requirements: Python 3.12 and uv.
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and a Linux/cloud
+environment for the isolated demo helper.
 
 ```bash
 uv sync --locked --dev
-uv run pytest -q
+uv run playwright install --with-deps chromium
+uv run python -m browserops_agent demo --output artifacts/round3-demo
+```
+
+The command starts an isolated synthetic demo and fresh database, uses the fixture
+provider, and queries high-priority customers whose last contact was at least 14
+days before the fixture date, **2026-11-30**. It records the run and grades against
+the same database served to the browser. `verified` means this run passed the
+implemented checks; inspect `run.json` for the actual outcome.
+
+Use a new output directory for each run. Omitting `--output` selects a unique
+default directory. Existing run evidence is not overwritten.
+
+Inspect the recorded execution without issuing live browser actions:
+
+```bash
+uv run python -m browserops_agent replay artifacts/round3-demo/events.jsonl
+```
+
+## Task format and tools
+
+Save a task such as this as `task.json`:
+
+```json
+{
+  "task_id": "CUSTOMER-LOOKUP-EXAMPLE",
+  "instruction": "Find customer CUST-0005 and return its complete customer record.",
+  "goal": {
+    "kind": "customer_lookup",
+    "customer_id": "CUST-0005"
+  }
+}
+```
+
+```bash
+uv run python -m browserops_agent demo --task task.json --output artifacts/customer-lookup
+```
+
+Supported goal kinds are `customer_lookup`, `customer_segment`, and `ticket_lookup`.
+The typed goal defines acceptance criteria; free-form instructions do not grant
+additional tools. The model cannot provide URLs, selectors, JavaScript, shell
+commands, or write operations. Domain tools navigate to known JSON read endpoints
+inside the guarded browser. This release does not infer arbitrary business goals
+from prose or operate arbitrary website interfaces.
+
+See [Round 3](docs/ROUND3.md) for the complete task, provider, command, budget, and
+result contracts.
+
+## Optional real model adapter
+
+The `compatible` provider requires explicit environment configuration:
+`BROWSEROPS_MODEL_BASE_URL`, `BROWSEROPS_MODEL_NAME`, and, where the endpoint requires
+authentication, `BROWSEROPS_MODEL_API_KEY`. See [.env.example](.env.example).
+The CLI reads the process environment; copying that file alone does not load it.
+
+After configuring an endpoint you intend to call:
+
+```bash
+uv run python -m browserops_agent demo --provider compatible --output artifacts/model-demo
+```
+
+This opt-in command sends task and observation data to the configured provider and
+may incur its usage charges. No model endpoint is called by the default fixture
+run or provider-free CI. The adapter defaults to JSON object mode; strict JSON
+schema mode is available for providers/models that support the required subset.
+HTTP is accepted only for an explicit localhost/loopback model endpoint; remote
+endpoints require HTTPS.
+
+## Run the operations workspace
+
+```bash
 uv run python -m browserops_demo
 ```
 
-Open http://127.0.0.1:3100.
+Open [http://127.0.0.1:3100](http://127.0.0.1:3100) to inspect customers and tickets,
+propose follow-ups, and exercise demo approval/rejection. Production authentication,
+RBAC, tenant isolation, and immutable approval binding remain future work.
 
-## Controlled browser executor
-
-Install Chromium and run the browser integration suite:
+For an agent run against this already running demo:
 
 ```bash
-uv run playwright install --with-deps chromium
-uv run pytest tests/test_browser_executor.py -q
+uv run python -m browserops_agent run --task task.json --origin http://127.0.0.1:3100 --database .data/browserops-demo.sqlite3 --output artifacts/existing-demo --provider fixture
 ```
 
-The executor only accepts `navigate`, `observe`, `read_text`, `select_option`, and `screenshot`. It rejects unapproved origins and records action evidence. This is an application-level control, not a hardened OS/network sandbox. Do not run untrusted sites or production credentials through it yet.
+The `--database` path must identify the exact database served by that origin.
+Omitting it disables independent database grading and produces
+`completed_unverified` on otherwise valid completion. Supplying an unrelated
+database does not establish that the remote application was verified.
 
-## Cloud-first development
+## Validation and cloud development
 
-GitHub is the source of truth. GitHub Actions runs tests, browser integration checks, Ruff, Pyright, OpsBench validation, and CodeQL. Codespaces uses `.devcontainer/devcontainer.json`; Dependabot checks dependencies.
+```bash
+uv run pytest -q
+uv run ruff check .
+uv run pyright
+uv run python evals/opsbench/validate_tasks.py
+uv run python -m browserops_agent eval --suite evals/opsbench/tasks.readonly.v1.json --output artifacts/opsbench --provider fixture
+```
 
-See:
-- [Product requirements](docs/PRD.md)
+GitHub is the source of truth. GitHub Actions runs tests, Chromium integration,
+Ruff, Pyright, fixture checks, and CodeQL. Codespaces uses the checked-in devcontainer.
+Evaluation evidence records the provider and actual outcomes; no success-rate claim
+should be detached from its suite, provider, code revision, and run artifacts.
+
+The browser policy is an application control for reviewed demo endpoints. It is
+not an OS/network sandbox, and GET alone does not prove that an arbitrary endpoint
+is read-only. Isolated workers and network egress enforcement are required before
+untrusted websites or production credentials are introduced.
+
+## Project references
+
+- [Round 3 agent and evaluation guide](docs/ROUND3.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Product requirements](docs/PRD.md)
 - [Cloud development](docs/CLOUD_DEVELOPMENT.md)
 - [Round 2 browser executor](docs/ROUND2.md)
-- [Technology adoption matrix](docs/TECHNOLOGY_ADOPTION_MATRIX.md)
-- [Roadmap](docs/ROADMAP.md)
 - [OpsBench](evals/opsbench/README.md)
+- [Technology adoption matrix](docs/TECHNOLOGY_ADOPTION_MATRIX.md)
 
 ## Upstream foundation
 
-- [Browser Use](https://github.com/browser-use/browser-use) 1.0.4
-- Upstream commit: `480d0bd508ce10dcf27a4716f2f87355a08e8372`
-- License: MIT; attribution is preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+[Browser Use](https://github.com/browser-use/browser-use) **1.0.4** remains a pinned
+comparison adapter. Its recorded upstream commit is
+`480d0bd508ce10dcf27a4716f2f87355a08e8372`. The current controlled execution path uses
+Playwright. MIT attribution is preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

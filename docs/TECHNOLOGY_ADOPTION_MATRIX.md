@@ -27,6 +27,9 @@ BrowserOps is the controlled, auditable business-execution layer for CRM and sup
 |---|---|---|
 | Hermes Agent (NousResearch) | Broad agent toolsets, browser automation, terminal/files, memory/session search, Skills, scheduled tasks, delegation, multiple terminal backends | Do not embed Hermes as BrowserOps' core runtime. Once BrowserOps has a stable MCP server, expose approved BrowserOps operations as MCP tools so Hermes can delegate a bounded business task to BrowserOps. Keep BrowserOps policy and verifier authoritative. |
 | Stagehand | Semantic Observe / Act / Extract and browser session features | Optional browser adapter; compare against Playwright on the same benchmark before adoption |
+| OpenHands Software Agent SDK | Agent Server, workspaces, tools, events, REST/WebSocket clients | Evaluate only for a future coding-agent/developer-automation connector; it is not the BrowserOps business workflow runtime |
+| Agno / AgentOS | Agent runtime, persistence, RBAC, background runs, MCP and HITL | Compare with Temporal + custom harness if BrowserOps grows into a general multi-agent platform; do not run both runtimes in v1 |
+| Mastra | TypeScript agent/workflow framework and frontend integration | Evaluate only if the product moves to a TypeScript-first agent backend; current Python + FastAPI stack is adequate |
 | MCP | Standard tool discovery and invocation | Implement after internal action schema and authorization boundary stabilize; map each MCP tool to a policy-checked action |
 | Agent Skills | Reusable workflow instructions and progressive disclosure | Use versioned, reviewed Skills for CRM procedures; a Skill is untrusted guidance, never an authorization grant |
 | Temporal | Durable workflow orchestration, retries, timers, human waits | Add when real long-running tasks, worker failover, or durable waits exceed the current database-backed job model |

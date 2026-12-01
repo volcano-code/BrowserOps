@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import typing
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-BrowserActionType = Literal[
+BrowserActionType = typing.Literal[
     "navigate",
     "observe",
     "read_text",

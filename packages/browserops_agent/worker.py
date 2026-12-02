@@ -51,9 +51,11 @@ async def _execute(run: dict[str, Any], artifact_dir: Path) -> dict[str, Any]:
     return result.to_dict()
 
 
-def process_one_run(output_root: str | Path | None = None) -> dict[str, object] | None:
-    """Claim and process one queued run; return None when the queue is empty."""
-    claimed = store.claim_next_agent_run()
+def process_one_run(
+    output_root: str | Path | None = None, run_id: str | None = None
+) -> dict[str, object] | None:
+    """Claim and process one queued run; optionally target a specific run ID."""
+    claimed = store.claim_next_agent_run(run_id=run_id)
     if claimed is None:
         return None
     root = Path(

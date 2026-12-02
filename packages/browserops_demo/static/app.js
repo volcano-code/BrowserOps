@@ -48,6 +48,7 @@ function setView(view) {
     overview: ["Operations overview", "Review customer health, support activity, and proposed follow-ups."],
     customers: ["Customer directory", "Search and filter the deterministic CRM dataset."],
     tickets: ["Support tickets", "Review customer-linked issues and their current status."],
+    "agent-runs": ["Agent tasks", "Queue and inspect bounded read-only CRM Agent runs."],
     approvals: ["Approval queue", "Review each proposed write before it changes CRM data."],
     followups: ["Follow-up tasks", "Only approved proposals appear here."]
   };
@@ -55,6 +56,7 @@ function setView(view) {
   $("#page-description").textContent = headings[view][1];
   if (view === "customers") loadCustomers("customer");
   if (view === "tickets") loadTickets();
+  if (view === "agent-runs") loadAgentRuns();
   if (view === "approvals") loadApprovals();
   if (view === "followups") loadFollowups();
 }
@@ -172,6 +174,94 @@ async function loadFollowups() {
   await loadSummary();
 }
 
+const runStatusLabel = (status) => ({
+  queued: "Queued",
+  running: "Running",
+  verified: "Verified",
+  completed_unverified: "Unverified",
+  failed: "Failed"
+}[status] || status);
+
+async function loadAgentRuns() {
+  const data = await api("/api/agent/runs?limit=30");
+  $("#agent-run-list").innerHTML = data.items.map((run) => {
+    const result = run.result;
+    const answer = result?.answer?.rows;
+    const summary = result
+      ? `Tools: ${result.tools_executed ?? 0} · Model calls: ${result.model_calls ?? 0} · Rows: ${Array.isArray(answer) ? answer.length : "—"} · ${result.elapsed_seconds ?? "—"}s`
+      : (run.error_code || "Waiting for worker");
+    return `
+      <article class="agent-run-card">
+        <div class="agent-run-header">
+          <div><strong>${escapeHtml(run.task_id)}</strong><small>${escapeHtml(run.id)} · ${escapeHtml(run.provider)} · ${escapeHtml(run.created_at)}</small></div>
+          ${badge(run.status === "verified" ? "approved" : run.status === "failed" ? "rejected" : run.status === "queued" || run.status === "running" ? "pending" : "closed")}
+        </div>
+        <small>Status: ${escapeHtml(runStatusLabel(run.status))}</small>
+        <div class="agent-run-result">${escapeHtml(summary)}</div>
+        ${result?.grade ? `<small>Independent grade: ${result.grade.passed ? "PASS" : "FAIL"} · ${escapeHtml((result.grade.codes || []).join(", ") || "no errors")}</small>` : ""}
+      </article>`;
+  }).join("") || '<div class="empty">No Agent runs yet. Queue a read-only task to begin.</div>';
+}
+
+function updateAgentGoalFields() {
+  const kind = $("#agent-task-kind").value;
+  $("#agent-segment-fields").hidden = kind !== "customer_segment";
+  $("#agent-customer-fields").hidden = kind !== "customer_lookup";
+  $("#agent-ticket-fields").hidden = kind !== "ticket_lookup";
+  const instruction = {
+    customer_segment: "Find every high-priority customer who has not been contacted for at least 14 days. Return complete customer records and the dataset date.",
+    customer_lookup: "Find customer CUST-0005 and return its complete customer record.",
+    ticket_lookup: "Find all open support tickets for customer CUST-0005 and return complete ticket records."
+  };
+  $("#agent-instruction").value = instruction[kind];
+}
+
+async function submitAgentTask(event) {
+  event.preventDefault();
+  const kind = $("#agent-task-kind").value;
+  let goal;
+  if (kind === "customer_segment") {
+    const days = $("#agent-inactive-days").value;
+    goal = {
+      kind,
+      priority: $("#agent-priority").value || null,
+      inactive_days: days === "" ? null : Number(days)
+    };
+  } else if (kind === "customer_lookup") {
+    goal = { kind, customer_id: $("#agent-customer-id").value.trim() };
+  } else {
+    goal = {
+      kind,
+      customer_id: $("#agent-ticket-customer-id").value.trim() || null,
+      status: $("#agent-ticket-status").value || null
+    };
+  }
+  const button = $("#agent-submit");
+  button.disabled = true;
+  try {
+    const response = await api("/api/agent/runs", {
+      method: "POST",
+      headers: { "Idempotency-Key": `ui-${crypto.randomUUID()}` },
+      body: JSON.stringify({
+        provider: $("#agent-provider").value,
+        task: {
+          task_id: $("#agent-task-id").value.trim(),
+          instruction: $("#agent-instruction").value.trim(),
+          goal
+        }
+      })
+    });
+    notice(response.created
+      ? `Agent task queued: ${response.run.id}. Start the worker to execute it.`
+      : `Existing Agent task returned: ${response.run.id}.`);
+    await loadAgentRuns();
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function openProposal(customerId) {
   const customer = state.customers.find((item) => item.id === customerId);
   if (!customer) return;
@@ -246,6 +336,9 @@ document.addEventListener("click", (event) => {
   if (target.dataset.decision) decideApproval(target.dataset.decision, target.dataset.id);
 });
 $("#proposal-form").addEventListener("submit", submitProposal);
+$("#agent-task-form").addEventListener("submit", submitAgentTask);
+$("#agent-task-kind").addEventListener("change", updateAgentGoalFields);
+$("#refresh-agent-runs").addEventListener("click", () => loadAgentRuns().catch((e) => notice(e.message, true)));
 $("#refresh-button").addEventListener("click", refreshAll);
 $("#overview-priority").addEventListener("change", () => loadCustomers("overview").catch((e) => notice(e.message, true)));
 $("#overview-inactive").addEventListener("change", () => loadCustomers("overview").catch((e) => notice(e.message, true)));

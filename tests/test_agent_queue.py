@@ -147,7 +147,7 @@ def test_worker_processes_queued_read_only_agent_run(
     assert queued.status_code == 202
     run_id = queued.json()["run"]["id"]
 
-    result = process_one_run()
+    result = process_one_run(run_id=run_id)
 
     assert result is not None
     assert result["run_id"] == run_id

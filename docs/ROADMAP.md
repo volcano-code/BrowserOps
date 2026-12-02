@@ -51,7 +51,17 @@ Fixture-provider success validates the integrated execution and grading path. It
 not a language-model benchmark. Round 3 does not expose autonomous writes or claim
 general website autonomy.
 
-## Phase 5 — authenticated policy and approved execution
+## Phase 5 — Agent workbench and queued execution (Round 4)
+
+- [x] Persistent demo Agent run records and idempotent task submission.
+- [x] API for enqueueing, listing, and inspecting Agent runs.
+- [x] Workbench UI for typed read-only task submission and run history.
+- [x] Separate single-run worker using the guarded browser and independent grader.
+- [x] Cloud tests for queue idempotency, state transitions, and real Chromium worker execution.
+- [ ] Durable multi-worker leases, heartbeat, cancellation, and stale-run recovery.
+- [ ] Authentication/RBAC and workspace isolation before exposing the task API outside the demo.
+
+## Phase 6 — authenticated policy and approved execution
 
 - [ ] Authentication, workspace isolation, and RBAC.
 - [ ] Bind approvals to immutable operation payloads and relevant user authority.
@@ -60,7 +70,7 @@ general website autonomy.
 - [ ] Enable a narrow approved-write agent path only after those gates are enforced.
 - [ ] PostgreSQL and migrations when shared deployment requires them.
 
-## Phase 6 — broader evaluation and release
+## Phase 7 — broader evaluation and release
 
 - [ ] Expand high-quality business tasks and version their acceptance contracts.
 - [ ] Preserve a truly unseen suite for live-model comparison; public fixture splits

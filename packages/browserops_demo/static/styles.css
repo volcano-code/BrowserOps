@@ -130,3 +130,16 @@ dialog::backdrop { background: #15243b80; backdrop-filter: blur(2px); }
   .search-label { margin-left: 0; width: 100%; }
   .search-label input { width: 100%; }
 }
+
+.agent-task-layout { align-items: start; }
+.agent-task-form { padding: 18px; display: grid; gap: 13px; }
+.agent-task-form h3 { margin-bottom: 5px; }
+.muted-copy { margin: 0; color: #8591a1; font-size: 11px; line-height: 1.5; }
+.agent-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent-run-list { padding: 0 17px 12px; }
+.agent-run-card { padding: 13px 0; border-top: 1px solid #edf0f4; }
+.agent-run-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-run-card strong { display: block; color: #344257; font-size: 12px; }
+.agent-run-card small { display: block; margin-top: 4px; color: #929eae; font-size: 10px; }
+.agent-run-result { margin-top: 9px; padding: 9px; border-radius: 6px; background: #f7f9fc; color: #536176; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .agent-fields { grid-template-columns: 1fr; } }

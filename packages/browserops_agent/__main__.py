@@ -74,6 +74,10 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--database", help="SQLite file actually served by this origin; omit if unavailable"
             )
+    worker = commands.add_parser("worker")
+    worker.add_argument("--once", action="store_true")
+    worker.add_argument("--output-root", type=Path)
+
     replay = commands.add_parser("replay")
     replay.add_argument("journal", type=Path)
     return result
@@ -82,6 +86,12 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == "worker":
+            result = process_one_run(args.output_root)
+            print(json.dumps(result or {"status": "queue_empty"}, indent=2))
+            if result is None:
+                return 0
+            return 0 if result["status"] in {"verified", "completed_unverified"} else 1
         if args.command == "replay":
             events = verify_journal(args.journal)
             run_file = args.journal.parent / "run.json"

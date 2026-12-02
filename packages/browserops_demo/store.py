@@ -430,14 +430,20 @@ class DemoStore:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def claim_next_agent_run(self) -> dict[str, Any] | None:
-        """Atomically claim one queued run; only one worker can claim a given row."""
+    def claim_next_agent_run(self, run_id: str | None = None) -> dict[str, Any] | None:
+        """Atomically claim one queued run, optionally by ID; no duplicate claims."""
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            row = self._connection.execute(
-                "SELECT * FROM agent_runs WHERE status = 'queued' "
-                "ORDER BY created_at, id LIMIT 1"
-            ).fetchone()
+            if run_id is None:
+                row = self._connection.execute(
+                    "SELECT * FROM agent_runs WHERE status = 'queued' "
+                    "ORDER BY created_at, id LIMIT 1"
+                ).fetchone()
+            else:
+                row = self._connection.execute(
+                    "SELECT * FROM agent_runs WHERE id = ? AND status = 'queued'",
+                    (run_id,),
+                ).fetchone()
             if row is None:
                 return None
             run_id = row["id"]

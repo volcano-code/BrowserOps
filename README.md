@@ -106,15 +106,40 @@ schema mode is available for providers/models that support the required subset.
 HTTP is accepted only for an explicit localhost/loopback model endpoint; remote
 endpoints require HTTPS.
 
-## Run the operations workspace
+## Run the operations workspace and Agent task queue
+
+Start the demo API and workbench:
 
 ```bash
 uv run python -m browserops_demo
 ```
 
-Open [http://127.0.0.1:3100](http://127.0.0.1:3100) to inspect customers and tickets,
-propose follow-ups, and exercise demo approval/rejection. Production authentication,
-RBAC, tenant isolation, and immutable approval binding remain future work.
+Open [http://127.0.0.1:3100](http://127.0.0.1:3100). The **Agent tasks** view lets
+an operator submit one of the typed read-only goals and inspect persistent run
+history. Submission only creates a queued record; it does not execute the task.
+
+In a second terminal, start one worker to process the oldest queued run:
+
+```bash
+uv run python -m browserops_agent worker --once
+```
+
+To process a particular run returned by the API/UI:
+
+```bash
+uv run python -m browserops_agent worker --once --run-id RUN-ID-HERE
+```
+
+The worker reads `BROWSEROPS_AGENT_ORIGIN` (default
+`http://127.0.0.1:3100`), `BROWSEROPS_AGENT_ARTIFACT_DIR` (default
+`artifacts/agent-runs`), and the model environment when the compatible provider
+is selected. The default fixture provider makes no external model calls. Selecting
+the compatible provider can incur charges.
+
+This is a single-process development queue. A worker crash can leave a run in
+`running`; lease expiry, multi-worker recovery, authentication, RBAC, and tenant
+isolation are not implemented. Do not expose the demo queue or approval API as a
+production service.
 
 For an agent run against this already running demo:
 

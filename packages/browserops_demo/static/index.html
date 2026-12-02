@@ -19,6 +19,7 @@
           <button class="nav-item active" data-view="overview"><span>◫</span> Overview</button>
           <button class="nav-item" data-view="customers"><span>◎</span> Customers</button>
           <button class="nav-item" data-view="tickets"><span>▤</span> Support tickets</button>
+          <button class="nav-item" data-view="agent-runs"><span>✦</span> Agent tasks</button>
           <button class="nav-item" data-view="approvals"><span>◷</span> Approvals <span id="approval-nav-count" class="nav-count">0</span></button>
           <button class="nav-item" data-view="followups"><span>✓</span> Follow-ups</button>
         </nav>
@@ -104,6 +105,47 @@
           <div class="panel">
             <div class="toolbar"><label>Status <select id="ticket-status"><option value="">All statuses</option><option value="open">Open</option><option value="closed">Closed</option></select></label></div>
             <div class="table-wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Title</th><th>Priority</th><th>Status</th><th>Created</th></tr></thead><tbody id="ticket-rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table></div>
+          </div>
+        </section>
+
+        <section id="view-agent-runs" class="view">
+          <div class="section-heading">
+            <div><h2>Read-only Agent tasks</h2><p>Submit a bounded CRM query. A worker processes queued tasks separately; this demo does not grant write tools.</p></div>
+            <button class="button button-secondary" id="refresh-agent-runs">↻ Refresh runs</button>
+          </div>
+          <div class="two-column agent-task-layout">
+            <form id="agent-task-form" class="panel agent-task-form">
+              <div><h3>New Agent task</h3><p class="muted-copy">Choose a typed goal. The natural-language instruction provides context; the typed goal defines what can be verified.</p></div>
+              <label>Task ID <input id="agent-task-id" required maxlength="100" pattern="[A-Za-z0-9_-]+" value="CRM-WORKLIST-001" /></label>
+              <label>Task type
+                <select id="agent-task-kind">
+                  <option value="customer_segment">Customer segment</option>
+                  <option value="customer_lookup">Customer lookup</option>
+                  <option value="ticket_lookup">Support ticket lookup</option>
+                </select>
+              </label>
+              <div id="agent-segment-fields" class="agent-fields">
+                <label>Priority
+                  <select id="agent-priority"><option value="">Any priority</option><option value="high" selected>High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+                </label>
+                <label>Inactive for at least (days) <input id="agent-inactive-days" type="number" min="0" max="365" value="14" /></label>
+              </div>
+              <div id="agent-customer-fields" class="agent-fields" hidden>
+                <label>Customer ID <input id="agent-customer-id" value="CUST-0005" pattern="CUST-[0-9]{4}" /></label>
+              </div>
+              <div id="agent-ticket-fields" class="agent-fields" hidden>
+                <label>Customer ID (optional) <input id="agent-ticket-customer-id" placeholder="CUST-0005" pattern="CUST-[0-9]{4}" /></label>
+                <label>Status <select id="agent-ticket-status"><option value="open">Open</option><option value="closed">Closed</option><option value="">All</option></select></label>
+              </div>
+              <label>Instruction <textarea id="agent-instruction" required minlength="10" maxlength="4000">Find every high-priority customer who has not been contacted for at least 14 days. Return complete customer records and the dataset date.</textarea></label>
+              <label>Provider <select id="agent-provider"><option value="fixture">Deterministic fixture (no API charge)</option><option value="compatible">Configured OpenAI-compatible model</option></select></label>
+              <button class="button button-primary" type="submit" id="agent-submit">Queue read-only task</button>
+              <p class="muted-copy">Queueing does not execute the task. Run the worker in a separate terminal. The compatible provider can incur model charges.</p>
+            </form>
+            <section class="panel">
+              <div class="panel-heading"><div><h3>Recent runs</h3><p>Persistent task queue and execution status.</p></div></div>
+              <div id="agent-run-list" class="agent-run-list"><div class="empty">No Agent runs yet.</div></div>
+            </section>
           </div>
         </section>
 

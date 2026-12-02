@@ -20,6 +20,7 @@ from .grader import DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
 from .tools import ReadOnlyToolRegistry
 from .trace import verify_journal
+from .worker import process_one_run
 
 
 def _gateway(provider: str) -> ModelGateway:

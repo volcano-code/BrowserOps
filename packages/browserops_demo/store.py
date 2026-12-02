@@ -88,6 +88,23 @@ class DemoStore:
                     idempotency_key TEXT NOT NULL UNIQUE,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS agent_runs (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    task_json TEXT NOT NULL,
+                    provider TEXT NOT NULL CHECK(provider IN ('fixture', 'compatible')),
+                    status TEXT NOT NULL CHECK(status IN (
+                        'queued', 'running', 'verified', 'completed_unverified', 'failed'
+                    )),
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    result_json TEXT,
+                    error_code TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_agent_runs_status_created
+                    ON agent_runs(status, created_at);
                 CREATE INDEX IF NOT EXISTS idx_customers_priority_contact
                     ON customers(priority, last_contact);
                 CREATE INDEX IF NOT EXISTS idx_tickets_customer_status
@@ -362,6 +379,109 @@ class DemoStore:
                 and row["title"] == title
                 and row["status"] == "open"
             )
+
+    def create_agent_run(
+        self,
+        run_id: str,
+        task_id: str,
+        task_json: str,
+        provider: str,
+        idempotency_key: str,
+    ) -> tuple[dict[str, Any], bool]:
+        """Persist a validated read-only task request without executing it."""
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT * FROM agent_runs WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing is not None:
+                record = dict(existing)
+                if record["task_json"] != task_json or record["provider"] != provider:
+                    raise ValueError("idempotency key was reused for a different task")
+                return record, False
+            self._connection.execute(
+                """
+                INSERT INTO agent_runs
+                    (id, task_id, task_json, provider, status, idempotency_key)
+                VALUES (?, ?, ?, ?, 'queued', ?)
+                """,
+                (run_id, task_id, task_json, provider, idempotency_key),
+            )
+            row = self._connection.execute(
+                "SELECT * FROM agent_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            assert row is not None
+            return dict(row), True
+
+    def get_agent_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM agent_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            return self._as_dict(row)
+
+    def list_agent_runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM agent_runs ORDER BY created_at DESC, id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def claim_next_agent_run(self, run_id: str | None = None) -> dict[str, Any] | None:
+        """Atomically claim one queued run, optionally by ID; no duplicate claims."""
+        with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            if run_id is None:
+                row = self._connection.execute(
+                    "SELECT * FROM agent_runs WHERE status = 'queued' "
+                    "ORDER BY created_at, id LIMIT 1"
+                ).fetchone()
+            else:
+                row = self._connection.execute(
+                    "SELECT * FROM agent_runs WHERE id = ? AND status = 'queued'",
+                    (run_id,),
+                ).fetchone()
+            if row is None:
+                return None
+            run_id = row["id"]
+            changed = self._connection.execute(
+                """
+                UPDATE agent_runs SET status = 'running', started_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'queued'
+                """,
+                (run_id,),
+            ).rowcount
+            if changed != 1:
+                return None
+            claimed = self._connection.execute(
+                "SELECT * FROM agent_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            assert claimed is not None
+            return dict(claimed)
+
+    def finish_agent_run(
+        self,
+        run_id: str,
+        status: str,
+        result_json: str | None,
+        error_code: str | None = None,
+    ) -> bool:
+        if status not in {"verified", "completed_unverified", "failed"}:
+            raise ValueError("invalid terminal agent-run status")
+        with self._lock, self._connection:
+            changed = self._connection.execute(
+                """
+                UPDATE agent_runs
+                SET status = ?, result_json = ?, error_code = ?,
+                    finished_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'running'
+                """,
+                (status, result_json, error_code, run_id),
+            ).rowcount
+            return changed == 1
 
 
 store = DemoStore()

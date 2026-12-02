@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from browserops_agent.contracts import AgentTask
 
 from .store import store
 
@@ -34,6 +38,27 @@ class FollowupProposal(BaseModel):
 
 class ApprovalDecision(BaseModel):
     approver: str = Field(min_length=1, max_length=80)
+
+
+class AgentRunSubmission(BaseModel):
+    task: AgentTask
+    provider: Literal["fixture", "compatible"] = "fixture"
+
+
+def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
+    result = record.get("result_json")
+    return {
+        "id": record["id"],
+        "task_id": record["task_id"],
+        "task": json.loads(str(record["task_json"])),
+        "provider": record["provider"],
+        "status": record["status"],
+        "created_at": record["created_at"],
+        "started_at": record["started_at"],
+        "finished_at": record["finished_at"],
+        "result": json.loads(str(result)) if result else None,
+        "error_code": record["error_code"],
+    }
 
 
 @app.get("/", include_in_schema=False)
@@ -63,6 +88,44 @@ def summary() -> dict[str, int]:
         ),
         "followups": len(followups),
     }
+
+
+@app.post("/api/agent/runs", status_code=202)
+def enqueue_agent_run(
+    payload: AgentRunSubmission,
+    idempotency_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
+    ],
+) -> dict[str, object]:
+    task_json = payload.task.model_dump_json()
+    run_id = f"RUN-{uuid.uuid4().hex[:16].upper()}"
+    try:
+        record, created = store.create_agent_run(
+            run_id=run_id,
+            task_id=payload.task.task_id,
+            task_json=task_json,
+            provider=payload.provider,
+            idempotency_key=idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"run": _public_agent_run(record), "created": created}
+
+
+@app.get("/api/agent/runs")
+def list_agent_runs(
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> dict[str, object]:
+    records = store.list_agent_runs(limit)
+    return {"items": [_public_agent_run(record) for record in records], "count": len(records)}
+
+
+@app.get("/api/agent/runs/{run_id}")
+def get_agent_run(run_id: str) -> dict[str, object]:
+    record = store.get_agent_run(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="agent run not found")
+    return {"run": _public_agent_run(record)}
 
 
 @app.get("/crm/customers")

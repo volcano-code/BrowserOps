@@ -76,6 +76,7 @@ def parser() -> argparse.ArgumentParser:
             )
     worker = commands.add_parser("worker")
     worker.add_argument("--once", action="store_true")
+    worker.add_argument("--run-id", help="claim only this queued run")
     worker.add_argument("--output-root", type=Path)
 
     replay = commands.add_parser("replay")
@@ -87,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "worker":
-            result = process_one_run(args.output_root)
+            result = process_one_run(args.output_root, run_id=args.run_id)
             print(json.dumps(result or {"status": "queue_empty"}, indent=2))
             if result is None:
                 return 0

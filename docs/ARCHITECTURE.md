@@ -12,14 +12,14 @@ the agent has no tools for them.
 
 | Capability | Current implementation | Remaining work |
 |---|---|---|
-| Application | FastAPI workspace and deterministic SQLite CRM/ticket data | External connectors and multi-user workbench |
+| Application | FastAPI workbench, deterministic SQLite CRM/ticket data, task controls and result timeline | External connectors, authenticated multi-user workbench |
 | Task contract | Natural-language instruction plus validated lookup/filter goal | Broader intent extraction with explicit acceptance contracts |
 | Planning | One structured model decision per loop iteration; deterministic fixture provider or explicit compatible endpoint | Live model quality, robustness, and cost evaluation |
 | Browser execution | Guarded Playwright reads, fresh BrowserContext, fixed tool routing | Isolated worker and network egress enforcement |
 | Approval | Demo proposal, decision, idempotency, and follow-up verification | Authenticated RBAC and immutable approval binding |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
-| Evidence | Local ordered hash journal, summaries, browser evidence, screenshots | Durable object storage, signatures, retention, access controls |
-| Runtime | Step/time/context/output limits and reported-token stopping threshold | Durable checkpoints and recovery when justified by workloads |
+| Evidence | Per-attempt hash journals, summaries, browser evidence, screenshots, transactional queue events | Durable object storage, signatures, retention, access controls |
+| Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, write-outcome reconciliation, deployment process isolation |
 | Evaluation | Executable read-only suite and adversarial integration tests | Independent live-model comparisons and broader unseen tasks |
 
 ## Round 3 execution boundary
@@ -59,12 +59,69 @@ constructs the URL and parameters in trusted code. Domain reads navigate the
 browser to reviewed JSON endpoints and validate complete records. The model does
 not supply arbitrary URLs, CSS selectors, executable code, or HTTP methods.
 
+## Workbench queue and worker supervision
+
+`browserops_demo.agent_queue.AgentQueueStore` shares the demo store's SQLite
+connection and lock. Every queue mutation uses an explicit write transaction;
+transition events commit with the corresponding state change. The API accepts
+strict typed tasks, lists runs, exposes public lifecycle events, and requests
+cancellation. The browser workbench polls the active view, renders complete saved
+results, and shows the distinction between cancellation requested and cancelled.
+Worker IDs, ownership tokens, idempotency keys, and local artifact paths are omitted
+from public run responses. The API still lacks authentication and tenant isolation.
+
+`browserops_agent.worker` claims an attempt with a worker identity, fresh random
+lease token, increasing attempt number, and database-clock expiry. Heartbeats,
+artifact registration, and completion require that same live ownership. An expired
+token cannot be renewed, even before another worker reclaims the task. Cancellation
+that commits before completion suppresses the successful answer. Terminal results
+are not overwritten by late cancellation or stale workers.
+
+```mermaid
+flowchart TD
+    UI["Task workbench"] --> API["Task and cancellation API"]
+    API --> Queue["SQLite queue and events"]
+    Supervisor["Worker supervisor"] --> Queue
+    Supervisor --> Attempt["Per-attempt process"]
+    Attempt --> Runtime["Read-only agent and browser"]
+    Attempt --> Evidence["Attempt evidence"]
+    Evidence --> Supervisor
+```
+
+The parent process renews leases independently of model and browser execution in
+the child. It monitors cancellation, shutdown, and the attempt deadline. On Linux,
+each child starts a new process session; shutdown allows cooperative cleanup before
+forcibly stopping the attempt's process group. This improves lifecycle control but
+does not remove host permissions, enforce network egress, or create a rootless
+sandbox. A child watches for supervisor loss and cancels its own task; if cleanup
+exceeds its grace period it stops its own POSIX process group. A suspended machine
+or blocked event loop still needs independent deployment-level lifetime controls.
+
+Before each claim, expired leases are recovered. Only validated, supported
+read-only tasks with remaining attempt budget return to `queued`; cancelled tasks
+and exhausted attempts terminate. Recorded runtime failures do not automatically
+retry. New attempts receive separate directories, and only a current owner can
+commit the terminal queue result. Reads and provider charges can still repeat;
+fencing is a result-ownership guarantee, not exactly-once execution.
+
+Queue schema v2 is migrated transactionally. Legacy queued and terminal records are
+preserved; legacy running records become `failed / legacy_worker_interrupted`.
+Operators must stop old workers before migration, since old code has no lease
+checks. SQLite remains a local file shared by processes on one host, not a queue
+for multiple machines through network storage. See [Round 5](ROUND5.md) for the
+configuration, upgrade sequence, states, and API contract.
+
 ## Model transport
 
 The fixture provider chooses an action from the typed goal, requests a screenshot,
 and copies a browser observation into its answer. It has no database handle or
 precomputed expected answer. It measures the harness and verification path, not
 natural-language understanding or real model behavior.
+
+Queue submissions and worker execution with the compatible provider require the
+explicit `BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1` gate in both processes. Direct CLI
+runs retain their explicit provider selection. This gate does not replace user
+authentication.
 
 The optional compatible gateway uses Chat Completions over HTTPX. Endpoint and model
 selection are explicit configuration; there is no default paid endpoint or automatic
@@ -138,6 +195,7 @@ the default validation path.
 
 FastAPI, Pydantic, SQLite, Playwright, and the bounded single-agent runtime implement
 the current slice. Browser Use 1.0.4 remains a comparison adapter. Production identity,
-tenant isolation, approved writes, durable execution, external connectors, and
-deployment remain separate milestones. Optional frameworks are considered only when
+tenant isolation, approved writes and their recovery rules, external connectors,
+and production deployment remain separate milestones. The current durable queue
+covers only supported read-only tasks on one host. Optional frameworks are considered only when
 these workloads and measurements establish a need.

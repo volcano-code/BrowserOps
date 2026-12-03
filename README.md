@@ -10,7 +10,7 @@ that the demo's business state is unchanged.
 
 The separate demo application also implements follow-up proposals, approval and
 rejection, idempotent follow-up creation, and saved-record verification. Those write
-APIs are **not exposed to the Round 3 agent**.
+APIs are **not exposed to the read-only agent**.
 
 ## What works today
 
@@ -18,6 +18,8 @@ APIs are **not exposed to the Round 3 agent**.
 |---|---|
 | Demo | FastAPI workspace, SQLite persistence, 100 synthetic customers and 60 linked tickets |
 | Agent | Single-agent observe/decide/act loop, strict decisions, bounded context and execution |
+| Task workbench | Queued submission, automatic status refresh, cancellation, result details, lifecycle timeline |
+| Queue runtime | Local SQLite leases, fenced results, supervised attempt processes, bounded expired-attempt recovery |
 | Planning providers | Deterministic fixture provider; optional OpenAI-compatible Chat Completions adapter |
 | Tools | Customer lookup, customer filtering, ticket filtering, page observation, screenshots |
 | Browser controls | Fresh context, origin/path/query/method policy, approved filter controls, redirect and WebSocket blocking |
@@ -114,32 +116,51 @@ Start the demo API and workbench:
 uv run python -m browserops_demo
 ```
 
-Open [http://127.0.0.1:3100](http://127.0.0.1:3100). The **Agent tasks** view lets
-an operator submit one of the typed read-only goals and inspect persistent run
-history. Submission only creates a queued record; it does not execute the task.
+Open [http://127.0.0.1:3100](http://127.0.0.1:3100). The **Agent tasks** view supports
+customer lookup, customer filtering, and ticket queries. It refreshes task status,
+shows result rows and verification, and provides cancellation and an activity
+timeline. Submission creates a queued record; a separate worker executes it.
 
-In a second terminal, start one worker to process the oldest queued run:
+Run the API and workers from the repository directory with the same
+`BROWSEROPS_DEMO_DB_PATH`. In a second terminal, keep a worker polling:
+
+```bash
+uv run python -m browserops_agent worker --loop --worker-id worker-a
+```
+
+For one task, or a particular run returned by the UI/API:
 
 ```bash
 uv run python -m browserops_agent worker --once
-```
-
-To process a particular run returned by the API/UI:
-
-```bash
 uv run python -m browserops_agent worker --once --run-id RUN-ID-HERE
 ```
 
-The worker reads `BROWSEROPS_AGENT_ORIGIN` (default
-`http://127.0.0.1:3100`), `BROWSEROPS_AGENT_ARTIFACT_DIR` (default
-`artifacts/agent-runs`), and the model environment when the compatible provider
-is selected. The default fixture provider makes no external model calls. Selecting
-the compatible provider can incur charges.
+Single-run mode is the default; `--run-id` cannot be combined with `--loop`.
+Additional workers may use distinct IDs against the same local SQLite file. Each
+attempt has a lease, heartbeats, an ownership token, and a separate child process.
+Expired read-only attempts can be recovered within their persisted retry budget
+(default three attempts). A stale worker cannot overwrite the current result.
+Cancelled tasks and recorded runtime failures are not automatically retried.
 
-This is a single-process development queue. A worker crash can leave a run in
-`running`; lease expiry, multi-worker recovery, authentication, RBAC, and tenant
-isolation are not implemented. Do not expose the demo queue or approval API as a
-production service.
+The worker reads `BROWSEROPS_AGENT_ORIGIN` (default `http://127.0.0.1:3100`) and
+`BROWSEROPS_AGENT_ARTIFACT_DIR` (default `artifacts/agent-runs`). Evidence is separated
+by run and attempt, for example `RUN-ID/attempt-001/`. The configured origin must
+serve the same database used by the API, worker, and independent grader.
+
+The fixture provider remains the default. Queue submission and execution with the
+compatible provider both require `BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1`, configured
+in the API and worker environments, plus the model settings described above.
+The UI enables that choice only when the API allows it. Provider calls can incur
+charges, including repeated requests after recovery.
+
+These are multiple processes sharing a **local, single-host SQLite queue**. This
+release does not provide a distributed scheduler, OS security sandbox,
+authentication, RBAC, or tenant isolation. Keep the development task and approval
+APIs within their intended trusted environment. Before upgrading from Round 4,
+stop all old workers and follow the [Round 5 migration runbook](docs/ROUND5.md#upgrade-from-round-4).
+See [Round 5](docs/ROUND5.md) for lease boundaries, cancellation behavior, supervisor
+settings, API contracts, and the distinction between fenced results and repeated
+execution.
 
 For an agent run against this already running demo:
 
@@ -174,6 +195,8 @@ untrusted websites or production credentials are introduced.
 
 ## Project references
 
+- [Round 5 durable task execution and upgrade guide](docs/ROUND5.md)
+- [Round 4 task workbench](docs/ROUND4.md)
 - [Round 3 agent and evaluation guide](docs/ROUND3.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](docs/ROADMAP.md)

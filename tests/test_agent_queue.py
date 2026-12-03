@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
@@ -111,7 +112,7 @@ def test_agent_run_history_is_persistent(tmp_path) -> None:
     run, created = first.create_agent_run(
         run_id="RUN-PERSIST-001",
         task_id="PERSIST-001",
-        task_json='{"task_id":"PERSIST-001"}',
+        task_json=json.dumps(_payload("PERSIST-001")["task"]),
         provider="fixture",
         idempotency_key="persist-agent-run-001",
     )
@@ -123,10 +124,14 @@ def test_agent_run_history_is_persistent(tmp_path) -> None:
         restored = second.get_agent_run(run["id"])
         assert restored is not None
         assert restored["status"] == "queued"
-        assert second.claim_next_agent_run()["id"] == run["id"]
-        assert second.finish_agent_run(run["id"], "verified", '{"status":"verified}')
+        claimed = second.claim_next_agent_run(worker_id="persist-worker")
+        assert claimed is not None and claimed["id"] == run["id"]
+        lease = {"worker_id": "persist-worker", "lease_token": claimed["lease_token"]}
+        assert second.finish_agent_run(
+            run["id"], "verified", '{"status":"verified}', **lease
+        )
         assert second.get_agent_run(run["id"])["status"] == "verified"
-        assert second.finish_agent_run(run["id"], "failed", None) is False
+        assert second.finish_agent_run(run["id"], "failed", None, **lease) is False
     finally:
         second.close()
 

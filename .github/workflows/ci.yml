@@ -40,6 +40,8 @@ jobs:
         run: uv run --no-sync ruff check .
       - name: Pyright
         run: uv run --no-sync pyright
+      - name: Workbench JavaScript syntax
+        run: node --check packages/browserops_demo/static/app.js
       - name: Validate existing OpsBench workflow fixtures
         run: uv run --no-sync python evals/opsbench/validate_tasks.py
       - name: Run independent read-only OpsBench evaluation
@@ -55,9 +57,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round3-evidence
+          name: browserops-round5-evidence
           path: |
             artifacts/pytest.xml
+            artifacts/workbench-*.png
             artifacts/opsbench/**
             !artifacts/opsbench/**/*.sqlite3*
           if-no-files-found: warn

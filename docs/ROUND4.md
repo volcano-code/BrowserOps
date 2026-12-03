@@ -17,7 +17,7 @@ Expose the existing bounded read-only Agent through the CRM web workspace. Opera
 - Separate CLI worker:
   - `uv run python -m browserops_agent worker --once`
   - `uv run python -m browserops_agent worker --once --run-id RUN-ID`
-- Worker stores terminal status, structured result, error code, and artifact directory.
+- Worker stores terminal status, structured result, and error code; it returns the artifact directory to its CLI caller. Persisting that directory in the queue is added in [Round 5](ROUND5.md).
 - Worker uses the configured demo origin and the exact demo database path for independent grading.
 
 ## Operator flow

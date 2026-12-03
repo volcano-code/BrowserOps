@@ -20,7 +20,7 @@ from .grader import DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
 from .tools import ReadOnlyToolRegistry
 from .trace import verify_journal
-from .worker import process_one_run
+from .worker import add_worker_arguments, run_worker_command
 
 
 def _gateway(provider: str) -> ModelGateway:
@@ -76,9 +76,7 @@ def parser() -> argparse.ArgumentParser:
                 "--database", help="SQLite file actually served by this origin; omit if unavailable"
             )
     worker = commands.add_parser("worker")
-    worker.add_argument("--once", action="store_true")
-    worker.add_argument("--run-id", help="claim only this queued run")
-    worker.add_argument("--output-root", type=Path)
+    add_worker_arguments(worker)
 
     replay = commands.add_parser("replay")
     replay.add_argument("journal", type=Path)
@@ -89,11 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "worker":
-            result = process_one_run(args.output_root, run_id=args.run_id)
-            print(json.dumps(result or {"status": "queue_empty"}, indent=2))
-            if result is None:
-                return 0
-            return 0 if result["status"] in {"verified", "completed_unverified"} else 1
+            return run_worker_command(args)
         if args.command == "replay":
             events = verify_journal(args.journal)
             run_file = args.journal.parent / "run.json"

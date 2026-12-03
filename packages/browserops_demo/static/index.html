@@ -110,12 +110,12 @@
 
         <section id="view-agent-runs" class="view">
           <div class="section-heading">
-            <div><h2>Read-only Agent tasks</h2><p>Submit a bounded CRM query. A worker processes queued tasks separately; this demo does not grant write tools.</p></div>
+            <div><h2>Read-only Agent tasks</h2><p>Query customers and support tickets. Track progress, cancel tasks, and review verified results.</p></div>
             <button class="button button-secondary" id="refresh-agent-runs">↻ Refresh runs</button>
           </div>
           <div class="two-column agent-task-layout">
             <form id="agent-task-form" class="panel agent-task-form">
-              <div><h3>New Agent task</h3><p class="muted-copy">Choose a typed goal. The natural-language instruction provides context; the typed goal defines what can be verified.</p></div>
+              <div><h3>New Agent task</h3><p class="muted-copy">Choose what to find and add any context. Tasks can read records; they cannot change customer data.</p></div>
               <label>Task ID <input id="agent-task-id" required maxlength="100" pattern="[A-Za-z0-9_-]+" value="CRM-WORKLIST-001" /></label>
               <label>Task type
                 <select id="agent-task-kind">
@@ -131,22 +131,26 @@
                 <label>Inactive for at least (days) <input id="agent-inactive-days" type="number" min="0" max="365" value="14" /></label>
               </div>
               <div id="agent-customer-fields" class="agent-fields" hidden>
-                <label>Customer ID <input id="agent-customer-id" value="CUST-0005" pattern="CUST-[0-9]{4}" /></label>
+                <label>Customer ID <input id="agent-customer-id" value="CUST-0005" pattern="CUST-[0-9]{4}" required disabled /></label>
               </div>
               <div id="agent-ticket-fields" class="agent-fields" hidden>
-                <label>Customer ID (optional) <input id="agent-ticket-customer-id" placeholder="CUST-0005" pattern="CUST-[0-9]{4}" /></label>
-                <label>Status <select id="agent-ticket-status"><option value="open">Open</option><option value="closed">Closed</option><option value="">All</option></select></label>
+                <label>Customer ID (optional) <input id="agent-ticket-customer-id" placeholder="All customers" pattern="CUST-[0-9]{4}" disabled /></label>
+                <label>Status <select id="agent-ticket-status" disabled><option value="open">Open</option><option value="closed">Closed</option><option value="">All</option></select></label>
               </div>
               <label>Instruction <textarea id="agent-instruction" required minlength="10" maxlength="4000">Find every high-priority customer who has not been contacted for at least 14 days. Return complete customer records and the dataset date.</textarea></label>
-              <label>Provider <select id="agent-provider"><option value="fixture">Deterministic fixture (no API charge)</option><option value="compatible">Configured OpenAI-compatible model</option></select></label>
+              <label>Run with <select id="agent-provider"><option value="fixture">Sample run (no model charge)</option><option value="compatible" disabled>Configured model</option></select></label>
               <button class="button button-primary" type="submit" id="agent-submit">Queue read-only task</button>
-              <p class="muted-copy">Queueing does not execute the task. Run the worker in a separate terminal. The compatible provider can incur model charges.</p>
+              <p class="muted-copy" id="agent-provider-note">Sample runs have no model charges. Model access is not enabled for this workspace.</p>
             </form>
             <section class="panel">
-              <div class="panel-heading"><div><h3>Recent runs</h3><p>Persistent task queue and execution status.</p></div></div>
+              <div class="panel-heading"><div><h3>Recent runs</h3><p>Updates automatically while this view is open.</p></div><span class="agent-live-label"><span class="status-dot"></span> Auto refresh</span></div>
               <div id="agent-run-list" class="agent-run-list"><div class="empty">No Agent runs yet.</div></div>
             </section>
           </div>
+          <section id="agent-detail" class="panel agent-detail" aria-labelledby="agent-detail-title" hidden>
+            <div class="panel-heading"><div><h2 id="agent-detail-title">Task details</h2><p>Results and the recorded execution history.</p></div><button class="button button-quiet" id="close-agent-detail" type="button">Close details</button></div>
+            <div id="agent-detail-content"></div>
+          </section>
         </section>
 
         <section id="view-approvals" class="view">

@@ -12,8 +12,16 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from browserops_agent.worker import process_one_run
-from browserops_demo.app import app
+from browserops_demo.app import create_app
+from browserops_demo.security import SecurityConfig
 from browserops_demo.store import DemoStore, store
+
+
+@pytest.fixture(autouse=True)
+def explicit_demo_worker_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BROWSEROPS_AUTH_MODE", "demo")
+
+app = create_app(SecurityConfig(mode="demo"))
 
 client = TestClient(app)
 

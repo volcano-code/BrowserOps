@@ -12,7 +12,10 @@ import uvicorn
 from browserops_browser.actions import BrowserAction
 from browserops_browser.runner import BoundedReadOnlyRunner
 from browserops_browser.session import ControlledBrowserSession, NavigationBlocked
-from browserops_demo.app import app
+from browserops_demo.app import create_app
+from browserops_demo.security import SecurityConfig
+
+app = create_app(SecurityConfig(mode="demo"))
 
 
 @pytest.fixture

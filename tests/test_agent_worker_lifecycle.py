@@ -18,6 +18,11 @@ import pytest
 from browserops_agent import worker
 from browserops_demo.store import DemoStore
 
+
+@pytest.fixture(autouse=True)
+def explicit_demo_worker_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BROWSEROPS_AUTH_MODE", "demo")
+
 _SUCCESS_CHILD = """
 import json, sys, time
 from pathlib import Path

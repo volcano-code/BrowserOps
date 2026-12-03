@@ -1,5 +1,20 @@
 const $ = (selector) => document.querySelector(selector);
 const state = { customers: [], tickets: [], approvals: [], followups: [], view: "overview" };
+// Session and CSRF state are memory-only. The server owns the HttpOnly cookie.
+const session = {
+  authenticated: false, mode: "secure", user: null, workspaces: [],
+  workspaceId: null, role: null, csrf: null, generation: 0,
+  controller: new AbortController()
+};
+const rolePermissions = {
+  viewer: ["read"],
+  operator: ["read", "agent.submit", "agent.cancel", "proposal.create"],
+  approver: ["read", "approval.decide"],
+  admin: ["read", "agent.submit", "agent.cancel", "proposal.create", "approval.decide", "members.manage", "audit.read"]
+};
+const can = (permission) => session.authenticated && (rolePermissions[session.role] || []).includes(permission);
+const staleRequest = () => new DOMException("Workspace request was superseded", "AbortError");
+const currentScope = (generation) => generation === session.generation && session.authenticated;
 const agentView = {
   refresh: null, timer: null, detailId: null, detailVersion: 0,
   submission: null, cancelling: new Set(), listHtml: null, detailHtml: null, defaultInstruction: null
@@ -9,15 +24,186 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[char]);
 
-const api = async (path, options = {}) => {
+const api = async (path, options = {}, { unscoped = false } = {}) => {
+  const generation = session.generation;
+  if (!unscoped && (!session.authenticated || !session.workspaceId)) throw staleRequest();
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (!unscoped && session.workspaceId) headers["X-Workspace-ID"] = session.workspaceId;
+  if (!["GET", "HEAD"].includes((options.method || "GET").toUpperCase()) && session.csrf) {
+    headers["X-CSRF-Token"] = session.csrf;
+  }
   const response = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+    ...options, headers, credentials: "same-origin", cache: "no-store",
+    signal: session.controller.signal
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
+  // Aborting alone is insufficient when a response already reached JavaScript.
+  // Every response must also match the workspace generation that requested it.
+  if (generation !== session.generation) throw staleRequest();
+  if (!response.ok) {
+    if (response.status === 401 && !unscoped) showLogin("Your session ended. Sign in again.");
+    const error = new Error(body.detail || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
   return body;
 };
+
+function reportError(error) {
+  if (error.name === "AbortError" || !session.authenticated) return;
+  notice(error.message, true);
+}
+
+function clearWorkspace() {
+  session.controller.abort();
+  session.controller = new AbortController();
+  session.generation += 1;
+  window.clearTimeout(agentView.timer);
+  window.clearTimeout(notice.timer);
+  agentView.refresh = null;
+  agentView.timer = null;
+  agentView.detailId = null;
+  agentView.detailVersion += 1;
+  agentView.listHtml = null;
+  agentView.detailHtml = null;
+  agentView.submission = null;
+  agentView.cancelling.clear();
+  state.customers = [];
+  state.tickets = [];
+  state.approvals = [];
+  state.followups = [];
+  for (const id of ["overview-customer-rows", "customer-rows", "ticket-rows", "followup-rows", "approval-list", "overview-approvals", "overview-followups", "agent-run-list", "agent-detail-content", "member-rows", "audit-rows"]) {
+    $(`#${id}`).replaceChildren();
+  }
+  for (const id of ["metric-customers", "metric-high", "metric-tickets", "metric-approvals"]) $(`#${id}`).textContent = "—";
+  $("#approval-nav-count").textContent = "0";
+  $("#agent-detail").hidden = true;
+  $("#notice").hidden = true;
+  $("#agent-task-form").reset();
+  $("#proposal-form").reset();
+  $("#customer-search").value = "";
+  $("#proposal-dialog").close();
+  updateAgentGoalFields(false);
+}
+
+function showLogin(message = "Sign in to continue.", isError = false) {
+  clearWorkspace();
+  session.authenticated = false;
+  session.user = null;
+  session.csrf = null;
+  session.workspaceId = null;
+  session.role = null;
+  session.workspaces = [];
+  $("#workspace-select").replaceChildren();
+  $("#session-display-name").textContent = "";
+  $("#session-username").textContent = "";
+  $("#workspace-role").textContent = "";
+  $("#workspace-shell").hidden = true;
+  $("#auth-panel").hidden = false;
+  $("#login-password").value = "";
+  $("#login-submit").disabled = false;
+  $("#auth-message").textContent = message;
+  $("#auth-message").classList.toggle("error", isError);
+}
+
+function applyPermissions() {
+  document.querySelectorAll("[data-permission]").forEach((node) => {
+    node.hidden = !can(node.dataset.permission) || (node.dataset.permission === "members.manage" && session.mode === "demo");
+  });
+  $("#agent-task-form").querySelectorAll("input, select, textarea, button").forEach((node) => {
+    node.disabled = !can("agent.submit");
+  });
+  $("#agent-access-note").hidden = can("agent.submit");
+  $("#submit-proposal").disabled = !can("proposal.create");
+  updateAgentGoalFields(false);
+}
+
+async function selectWorkspace(workspaceId) {
+  clearWorkspace();
+  const workspace = session.workspaces.find((item) => item.id === workspaceId);
+  session.workspaceId = workspace?.id || null;
+  session.role = workspace?.role || null;
+  $("#workspace-select").value = workspace?.id || "";
+  $("#workspace-role").textContent = workspace?.role || "No access";
+  $("#workspace-empty").hidden = Boolean(workspace);
+  $("#workspace-content").hidden = !workspace;
+  $("#refresh-button").disabled = !workspace;
+  applyPermissions();
+  if (!workspace) return;
+  if (state.view === "workspace" && !can("members.manage")) setView("overview");
+  await refreshAll();
+}
+
+async function acceptSession(data) {
+  if (!data.authenticated || !data.user || !Array.isArray(data.workspaces)) {
+    throw new Error("The session response could not be verified.");
+  }
+  const previous = session.workspaceId;
+  session.authenticated = true;
+  session.mode = data.mode;
+  session.user = data.user;
+  session.csrf = data.csrf_token;
+  session.workspaces = data.workspaces;
+  $("#session-display-name").textContent = data.user.display_name;
+  $("#session-username").textContent = data.user.username;
+  $("#environment-name").textContent = data.mode === "demo" ? "Demo environment" : "Signed-in workspace";
+  $("#logout-button").hidden = data.mode === "demo";
+  $("#workspace-select").innerHTML = data.workspaces.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
+  $("#auth-panel").hidden = true;
+  $("#workspace-shell").hidden = false;
+  const selected = data.workspaces.find((item) => item.id === previous) || data.workspaces[0];
+  await selectWorkspace(selected?.id);
+}
+
+async function bootstrapSession() {
+  try {
+    // The read-only demo browser cannot visit authentication endpoints. This
+    // server-rendered opt-in avoids that request; failures never enable demo.
+    if (document.documentElement.dataset.authMode === "demo") {
+      await acceptSession({
+        mode: "demo", authenticated: true,
+        user: { id: "demo-user", username: "demo", display_name: "Demo Operator" },
+        csrf_token: null,
+        workspaces: [{ id: "demo", name: "Demo workspace", role: "admin" }]
+      });
+      return;
+    }
+    const data = await api("/api/auth/session", {}, { unscoped: true });
+    await acceptSession(data);
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    showLogin(error.status === 401 ? "Sign in to continue." : "Your session could not be checked. Please sign in again.", error.status !== 401);
+  }
+}
+
+async function signIn(event) {
+  event.preventDefault();
+  $("#login-submit").disabled = true;
+  $("#auth-message").textContent = "Signing in…";
+  $("#auth-message").classList.remove("error");
+  const body = JSON.stringify({ username: $("#login-username").value.trim(), password: $("#login-password").value });
+  $("#login-password").value = "";
+  try {
+    const data = await api("/api/auth/login", { method: "POST", body }, { unscoped: true });
+    await acceptSession(data);
+  } catch (error) {
+    if (error.name !== "AbortError") showLogin(error.message, true);
+  } finally {
+    $("#login-submit").disabled = false;
+  }
+}
+
+async function signOut() {
+  $("#logout-button").disabled = true;
+  try {
+    await api("/api/auth/logout", { method: "POST" }, { unscoped: true });
+    showLogin("You have signed out.");
+  } catch (error) {
+    if (error.name !== "AbortError") showLogin("Sign-out could not be confirmed. Sign in to retry.", true);
+  } finally {
+    $("#logout-button").disabled = false;
+  }
+}
 
 const dateLabel = (value) => {
   if (!value) return "—";
@@ -41,6 +227,7 @@ function notice(message, isError = false) {
 }
 
 function setView(view) {
+  if (!session.authenticated || (view === "workspace" && !can("members.manage"))) return;
   state.view = view;
   document.querySelectorAll(".view").forEach((node) => {
     node.classList.toggle("active", node.id === `view-${view}`);
@@ -54,16 +241,18 @@ function setView(view) {
     tickets: ["Support tickets", "Review customer-linked issues and their current status."],
     "agent-runs": ["Agent tasks", "Track customer queries, review results, and manage running tasks."],
     approvals: ["Approval queue", "Review each proposed write before it changes CRM data."],
-    followups: ["Follow-up tasks", "Only approved proposals appear here."]
+    followups: ["Follow-up tasks", "Only approved proposals appear here."],
+    workspace: ["Workspace access", "Manage member roles and review workspace activity."]
   };
   $("#page-title").textContent = headings[view][0];
   $("#page-description").textContent = headings[view][1];
-  if (view === "customers") loadCustomers("customer");
-  if (view === "tickets") loadTickets();
+  if (view === "customers") loadCustomers("customer").catch(reportError);
+  if (view === "tickets") loadTickets().catch(reportError);
   window.clearTimeout(agentView.timer);
-  if (view === "agent-runs") loadAgentRuns().catch((error) => notice(error.message, true));
-  if (view === "approvals") loadApprovals();
-  if (view === "followups") loadFollowups();
+  if (view === "agent-runs") loadAgentRuns().catch(reportError);
+  if (view === "approvals") loadApprovals().catch(reportError);
+  if (view === "followups") loadFollowups().catch(reportError);
+  if (view === "workspace") loadWorkspaceAccess().catch(reportError);
 }
 
 async function loadSummary() {
@@ -100,7 +289,7 @@ async function loadCustomers(target = "overview") {
         <td>${dateLabel(customer.last_contact)}</td>
         <td>${escapeHtml(customer.owner)}</td>
         <td>${ticketCounts.get(customer.id) || 0}</td>
-        <td><button class="small-action" data-propose="${escapeHtml(customer.id)}">Propose follow-up</button></td>
+        <td><button class="small-action" data-propose="${escapeHtml(customer.id)}" ${can("proposal.create") ? "" : "disabled"}>Propose follow-up</button></td>
       </tr>`).join("") || '<tr><td colspan="6" class="empty">No customers match these filters.</td></tr>';
   } else {
     const search = ($("#customer-search").value || "").toLowerCase();
@@ -115,7 +304,7 @@ async function loadCustomers(target = "overview") {
         <td>${badge(customer.status)}</td>
         <td>${dateLabel(customer.last_contact)}</td>
         <td>${escapeHtml(customer.owner)}</td>
-        <td><button class="small-action" data-propose="${escapeHtml(customer.id)}">Propose</button></td>
+        <td><button class="small-action" data-propose="${escapeHtml(customer.id)}" ${can("proposal.create") ? "" : "disabled"}>Propose</button></td>
       </tr>`).join("") || '<tr><td colspan="7" class="empty">No customers match these filters.</td></tr>';
   }
 }
@@ -138,7 +327,7 @@ async function loadTickets() {
 }
 
 function approvalCard(approval, compact = false) {
-  const buttons = approval.status === "pending" ? `
+  const buttons = approval.status === "pending" && can("approval.decide") ? `
     <div class="approval-actions">
       <button class="button button-quiet" data-decision="reject" data-id="${escapeHtml(approval.id)}">Reject</button>
       <button class="button button-primary" data-decision="approve" data-id="${escapeHtml(approval.id)}">Approve & create</button>
@@ -199,7 +388,7 @@ function agentStatusBadge(run) {
 }
 
 function agentCancelButton(run) {
-  if (!["queued", "running"].includes(run.status)) return "";
+  if (!can("agent.cancel") || !["queued", "running"].includes(run.status)) return "";
   const pending = run.cancel_requested_at != null || agentView.cancelling.has(run.id);
   return `<button class="button button-quiet agent-cancel" data-cancel-run="${escapeHtml(run.id)}" ${pending ? "disabled" : ""}>${pending ? "Cancellation requested" : "Cancel task"}</button>`;
 }
@@ -237,15 +426,17 @@ function renderAgentRuns(runs) {
 
 function scheduleAgentRefresh() {
   window.clearTimeout(agentView.timer);
-  if (state.view !== "agent-runs" || document.hidden) return;
+  if (!session.authenticated || !session.workspaceId || state.view !== "agent-runs" || document.hidden) return;
   agentView.timer = window.setTimeout(() => {
-    loadAgentRuns().catch((error) => notice(error.message, true));
+    loadAgentRuns().catch(reportError);
   }, 2000);
 }
 
 function loadAgentRuns() {
+  if (!session.authenticated || !session.workspaceId) return Promise.resolve();
   if (agentView.refresh) return agentView.refresh;
-  agentView.refresh = (async () => {
+  const generation = session.generation;
+  const refresh = (async () => {
     const data = await api("/api/agent/runs?limit=30");
     if (state.view !== "agent-runs") return;
     renderAgentRuns(data.items);
@@ -259,9 +450,12 @@ function loadAgentRuns() {
       : "Sample runs have no model charges. The configured model can incur charges.";
     if (agentView.detailId) await loadAgentDetail(agentView.detailId);
   })().finally(() => {
-    agentView.refresh = null;
-    scheduleAgentRefresh();
+    if (currentScope(generation) && agentView.refresh === refresh) {
+      agentView.refresh = null;
+      scheduleAgentRefresh();
+    }
   });
+  agentView.refresh = refresh;
   return agentView.refresh;
 }
 
@@ -315,6 +509,7 @@ async function loadAgentDetail(runId) {
 }
 
 async function openAgentDetail(runId) {
+  const generation = session.generation;
   agentView.detailId = runId;
   agentView.detailHtml = null;
   $("#agent-detail").hidden = false;
@@ -323,28 +518,32 @@ async function openAgentDetail(runId) {
     await loadAgentDetail(runId);
     if (agentView.detailId === runId) $("#agent-detail").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
-    if (agentView.detailId === runId) $("#agent-detail-content").textContent = error.message;
+    if (currentScope(generation) && error.name !== "AbortError" && agentView.detailId === runId) $("#agent-detail-content").textContent = error.message;
   }
 }
 
 async function cancelAgentTask(runId) {
-  if (agentView.cancelling.has(runId)) return;
+  if (!can("agent.cancel") || agentView.cancelling.has(runId)) return;
+  const generation = session.generation;
   agentView.cancelling.add(runId);
   document.querySelectorAll(`[data-cancel-run="${CSS.escape(runId)}"]`).forEach((button) => { button.disabled = true; });
   try {
     // Drain a previous read before mutating so it cannot repaint pre-cancel state.
     if (agentView.refresh) await agentView.refresh.catch(() => {});
+    if (!currentScope(generation)) return;
     const response = await api(`/api/agent/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
     notice(response.run.status === "cancelled" ? "Task cancelled."
       : response.run.cancel_requested_at != null ? "Cancellation requested. The current attempt is stopping."
         : `Task already ${runStatusLabel(response.run).toLowerCase()}.`);
   } catch (error) {
-    notice(error.message, true);
+    reportError(error);
   } finally {
-    agentView.cancelling.delete(runId);
-    agentView.listHtml = null;
-    agentView.detailHtml = null;
-    await loadAgentRuns().catch((error) => notice(error.message, true));
+    if (currentScope(generation)) {
+      agentView.cancelling.delete(runId);
+      agentView.listHtml = null;
+      agentView.detailHtml = null;
+      await loadAgentRuns().catch(reportError);
+    }
   }
 }
 
@@ -353,7 +552,7 @@ function updateAgentGoalFields(resetInstruction = true) {
   for (const [id, targetKind] of [["agent-segment-fields", "customer_segment"], ["agent-customer-fields", "customer_lookup"], ["agent-ticket-fields", "ticket_lookup"]]) {
     const group = $(`#${id}`);
     group.hidden = kind !== targetKind;
-    group.querySelectorAll("input, select").forEach((input) => { input.disabled = group.hidden; });
+    group.querySelectorAll("input, select").forEach((input) => { input.disabled = group.hidden || !can("agent.submit"); });
   }
   updateAgentInstruction(resetInstruction);
 }
@@ -379,6 +578,8 @@ function updateAgentInstruction(force = false) {
 
 async function submitAgentTask(event) {
   event.preventDefault();
+  if (!can("agent.submit")) return;
+  const generation = session.generation;
   const kind = $("#agent-task-kind").value;
   let goal;
   if (kind === "customer_segment") {
@@ -407,15 +608,17 @@ async function submitAgentTask(event) {
     agentView.submission = null;
     notice(response.created ? `Task queued: ${response.run.id}.` : `Task already queued: ${response.run.id}.`);
     if (agentView.refresh) await agentView.refresh.catch(() => {});
+    if (!currentScope(generation)) return;
     await loadAgentRuns();
   } catch (error) {
-    notice(error.message, true);
+    reportError(error);
   } finally {
-    button.disabled = false;
+    if (currentScope(generation)) button.disabled = !can("agent.submit");
   }
 }
 
 function openProposal(customerId) {
+  if (!can("proposal.create")) return;
   const customer = state.customers.find((item) => item.id === customerId);
   if (!customer) return;
   $("#proposal-customer-id").value = customer.id;
@@ -427,6 +630,8 @@ function openProposal(customerId) {
 
 async function submitProposal(event) {
   event.preventDefault();
+  if (!can("proposal.create")) return;
+  const generation = session.generation;
   const customerId = $("#proposal-customer-id").value;
   const button = $("#submit-proposal");
   button.disabled = true;
@@ -438,25 +643,26 @@ async function submitProposal(event) {
         customer_id: customerId,
         title: $("#proposal-title").value,
         reason: $("#proposal-reason").value,
-        created_by: "Demo Operator"
+        ...(session.mode === "demo" ? { created_by: "Demo Operator" } : {})
       })
     });
     $("#proposal-dialog").close();
     notice(result.created ? "Proposal submitted. No CRM record has been changed." : "Existing proposal returned.");
     await Promise.all([loadApprovals(), loadFollowups()]);
   } catch (error) {
-    notice(error.message, true);
+    reportError(error);
   } finally {
-    button.disabled = false;
+    if (currentScope(generation)) button.disabled = !can("proposal.create");
   }
 }
 
 async function decideApproval(action, approvalId) {
+  if (!can("approval.decide")) return;
   const endpoint = `/approvals/${encodeURIComponent(approvalId)}/${action}`;
   try {
     const result = await api(endpoint, {
       method: "POST",
-      body: JSON.stringify({ approver: "Demo Operator" })
+      body: JSON.stringify(session.mode === "demo" ? { approver: "Demo Operator" } : {})
     });
     if (action === "approve") {
       notice(result.verified
@@ -467,29 +673,66 @@ async function decideApproval(action, approvalId) {
     }
     await Promise.all([loadApprovals(), loadFollowups()]);
   } catch (error) {
-    notice(error.message, true);
+    reportError(error);
   }
 }
 
 async function refreshAll() {
+  if (!session.authenticated || !session.workspaceId) return;
   try {
     await Promise.all([loadSummary(), loadCustomers("overview"), loadApprovals(), loadFollowups()]);
     if (state.view === "tickets") await loadTickets();
     if (state.view === "customers") await loadCustomers("customer");
     if (state.view === "agent-runs") await loadAgentRuns();
+    if (state.view === "workspace") await loadWorkspaceAccess();
   } catch (error) {
-    notice(error.message, true);
+    reportError(error);
+  }
+}
+
+async function loadWorkspaceAccess() {
+  if (!can("members.manage") || session.mode === "demo") return;
+  const [members, audit] = await Promise.all([
+    api("/api/workspace/members"), api("/api/workspace/audit?limit=50")
+  ]);
+  $("#member-rows").innerHTML = members.items.map((member) => `
+    <tr>
+      <td><span class="customer-name">${escapeHtml(member.display_name)}</span><span class="subtext">${escapeHtml(member.username)} · ${escapeHtml(member.id)}</span></td>
+      <td><select aria-label="Role for ${escapeHtml(member.username)}" data-member-role="${escapeHtml(member.id)}">${["viewer", "operator", "approver", "admin"].map((role) => `<option value="${role}" ${member.role === role ? "selected" : ""}>${role}</option>`).join("")}</select></td>
+      <td><div class="member-actions"><button class="button button-secondary" data-member-save="${escapeHtml(member.id)}">Save role</button><button class="button button-quiet" data-member-remove="${escapeHtml(member.id)}">Remove access</button></div></td>
+    </tr>`).join("");
+  $("#audit-rows").innerHTML = audit.items.map((event) => `
+    <tr><td>${escapeHtml(runTimeLabel(event.created_at))}</td><td>${escapeHtml(event.action)}</td><td>${escapeHtml(event.user_id || "—")}</td><td>${escapeHtml(event.outcome)}</td><td>${escapeHtml(event.target || "—")}</td></tr>`).join("") || '<tr><td colspan="5" class="empty">No recorded activity.</td></tr>';
+}
+
+async function updateMember(userId, remove = false) {
+  if (!can("members.manage")) return;
+  const generation = session.generation;
+  const role = document.querySelector(`[data-member-role="${CSS.escape(userId)}"]`).value;
+  try {
+    await api(`/api/workspace/members/${encodeURIComponent(userId)}`, {
+      method: remove ? "DELETE" : "PUT", ...(remove ? {} : { body: JSON.stringify({ role }) })
+    });
+    if (!currentScope(generation)) return;
+    if (session.user.id === userId) await bootstrapSession();
+    else await loadWorkspaceAccess();
+    notice(remove ? "Workspace access removed." : "Workspace role updated.");
+  } catch (error) {
+    reportError(error);
   }
 }
 
 document.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-view], [data-propose], [data-decision], [data-run-detail], [data-cancel-run]");
-  if (!target) return;
+  const target = event.target.closest("[data-view], [data-propose], [data-decision], [data-run-detail], [data-cancel-run], [data-close-proposal], [data-member-save], [data-member-remove]");
+  if (!target || target.disabled) return;
+  if (target.hasAttribute("data-close-proposal")) $("#proposal-dialog").close();
   if (target.dataset.view) setView(target.dataset.view);
   if (target.dataset.propose) openProposal(target.dataset.propose);
   if (target.dataset.decision) decideApproval(target.dataset.decision, target.dataset.id);
   if (target.dataset.runDetail) openAgentDetail(target.dataset.runDetail);
   if (target.dataset.cancelRun) cancelAgentTask(target.dataset.cancelRun);
+  if (target.dataset.memberSave) updateMember(target.dataset.memberSave);
+  if (target.dataset.memberRemove) updateMember(target.dataset.memberRemove, true);
 });
 $("#proposal-form").addEventListener("submit", submitProposal);
 $("#agent-task-form").addEventListener("submit", submitAgentTask);
@@ -504,16 +747,19 @@ $("#close-agent-detail").addEventListener("click", () => {
 });
 document.addEventListener("visibilitychange", () => {
   window.clearTimeout(agentView.timer);
-  if (!document.hidden && state.view === "agent-runs") loadAgentRuns().catch((error) => notice(error.message, true));
+  if (!document.hidden && state.view === "agent-runs") loadAgentRuns().catch(reportError);
 });
-$("#refresh-agent-runs").addEventListener("click", () => loadAgentRuns().catch((e) => notice(e.message, true)));
+$("#refresh-agent-runs").addEventListener("click", () => loadAgentRuns().catch(reportError));
 $("#refresh-button").addEventListener("click", refreshAll);
-$("#overview-priority").addEventListener("change", () => loadCustomers("overview").catch((e) => notice(e.message, true)));
-$("#overview-inactive").addEventListener("change", () => loadCustomers("overview").catch((e) => notice(e.message, true)));
-$("#customer-priority").addEventListener("change", () => loadCustomers("customer").catch((e) => notice(e.message, true)));
-$("#customer-inactive").addEventListener("change", () => loadCustomers("customer").catch((e) => notice(e.message, true)));
-$("#customer-search").addEventListener("input", () => loadCustomers("customer").catch((e) => notice(e.message, true)));
-$("#ticket-status").addEventListener("change", () => loadTickets().catch((e) => notice(e.message, true)));
+$("#overview-priority").addEventListener("change", () => loadCustomers("overview").catch(reportError));
+$("#overview-inactive").addEventListener("change", () => loadCustomers("overview").catch(reportError));
+$("#customer-priority").addEventListener("change", () => loadCustomers("customer").catch(reportError));
+$("#customer-inactive").addEventListener("change", () => loadCustomers("customer").catch(reportError));
+$("#customer-search").addEventListener("input", () => loadCustomers("customer").catch(reportError));
+$("#ticket-status").addEventListener("change", () => loadTickets().catch(reportError));
+$("#login-form").addEventListener("submit", signIn);
+$("#logout-button").addEventListener("click", signOut);
+$("#workspace-select").addEventListener("change", (event) => selectWorkspace(event.target.value));
 
 updateAgentGoalFields(false);
-refreshAll();
+bootstrapSession();

@@ -21,13 +21,11 @@ The repository includes `.devcontainer/devcontainer.json`.
 1. Open the repository on GitHub.
 2. Choose **Code → Codespaces → Create codespace on** the feature branch.
 3. Wait for the devcontainer to run `uv sync --locked --dev`.
-4. Start the demo:
-
-```bash
-uv run python -m browserops_demo
-```
-
-5. Open the forwarded private port 3100.
+4. Follow [Round 6 secure provisioning](ROUND6.md#start-a-secure-development-workspace)
+   to create an administrator and workspace. Set `BROWSEROPS_PUBLIC_ORIGIN` to the
+   exact HTTPS origin of the forwarded private port 3100 and leave insecure HTTP off.
+5. Start `uv run python -m browserops_demo`, open that private HTTPS origin, and sign in.
+6. Start a worker with the same data directory and `--workspace WORKSPACE_ID`.
 
 Codespaces availability, machine types, and included usage depend on the user's GitHub plan and organization policy. If Codespaces is unavailable, GitHub Actions remains the cloud CI path.
 
@@ -36,10 +34,11 @@ Codespaces availability, machine types, and included usage depend on the user's 
 The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It performs:
 
 - locked Python dependency installation;
-- pytest unit and API integration tests;
+- pytest unit, identity, permission, isolation, worker, and real Chromium integration tests;
 - Ruff lint;
 - Pyright type checking;
-- OpsBench fixture validation;
+- OpsBench fixture validation, provider-free read-only evaluation, and journal replay;
+- JavaScript syntax and captured workbench/security screenshots;
 - Python bytecode compilation.
 
 CodeQL runs on pushes, pull requests, and a weekly schedule. Dependabot checks Python and GitHub Actions dependencies weekly.
@@ -51,7 +50,7 @@ Cloud CI can verify deterministic API behavior, data persistence tests, static a
 It does not prove:
 - GPU inference performance on RTX 5090 D;
 - behavior against every external enterprise website;
-- production OAuth, SSO, or tenant isolation;
+- production OAuth/SSO, MFA, or infrastructure isolation beyond the tested application workspace boundary;
 - safety of arbitrary websites or untrusted browser tasks;
 - model quality or paid-provider behavior;
 - production browser isolation unless the sandbox is exercised in CI.
@@ -67,4 +66,4 @@ When the deployable runtime is ready:
 - deploy through a protected GitHub Environment;
 - prefer OIDC over long-lived cloud credentials when the deployment target supports it.
 
-GHCR publishing and deployment are intentionally not enabled in this first round because the current demo is not yet a production-ready service.
+GHCR publishing and deployment are intentionally not enabled because production packaging, operational controls, and deployment acceptance remain future milestones.

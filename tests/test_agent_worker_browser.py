@@ -18,6 +18,11 @@ from browserops_agent.worker import WorkerSettings, process_one_run_async
 from browserops_demo.store import DemoStore
 
 
+@pytest.fixture(autouse=True)
+def explicit_demo_worker_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BROWSEROPS_AUTH_MODE", "demo")
+
+
 @pytest.mark.browser
 @pytest.mark.asyncio
 async def test_cancel_closes_real_browser_and_preserves_cancelled_journal(

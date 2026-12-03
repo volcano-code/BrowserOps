@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-auth-mode="secure">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,7 +8,18 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <div class="app-shell">
+    <section id="auth-panel" class="auth-panel" aria-labelledby="login-title">
+      <form id="login-form" class="auth-card">
+        <div class="brand auth-brand"><span class="brand-mark">B</span><span><strong>BrowserOps</strong><small>Customer operations</small></span></div>
+        <div><div class="eyebrow">YOUR OPERATIONS WORKSPACE</div><h1 id="login-title">Sign in</h1><p class="auth-intro">Use your account to access the workspaces shared with you.</p></div>
+        <p id="auth-message" class="auth-message" role="status" aria-live="polite">Checking your session…</p>
+        <label>Username <input id="login-username" name="username" autocomplete="username" required maxlength="64" autocapitalize="none" spellcheck="false" /></label>
+        <label>Password <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256" /></label>
+        <button class="button button-primary" type="submit" id="login-submit" disabled>Sign in</button>
+        <p class="muted-copy">Need access? Ask your workspace administrator for an account.</p>
+      </form>
+    </section>
+    <div class="app-shell" id="workspace-shell" hidden>
       <aside class="sidebar">
         <a class="brand" href="/" aria-label="BrowserOps home">
           <span class="brand-mark">B</span>
@@ -22,10 +33,11 @@
           <button class="nav-item" data-view="agent-runs"><span>✦</span> Agent tasks</button>
           <button class="nav-item" data-view="approvals"><span>◷</span> Approvals <span id="approval-nav-count" class="nav-count">0</span></button>
           <button class="nav-item" data-view="followups"><span>✓</span> Follow-ups</button>
+          <button class="nav-item" data-view="workspace" data-permission="members.manage" hidden><span>⚙</span> Workspace access</button>
         </nav>
         <div class="sidebar-bottom">
           <span class="status-dot"></span>
-          <span>Demo environment</span>
+          <span id="environment-name">Signed-in workspace</span>
           <small>Deterministic sample data</small>
         </div>
       </aside>
@@ -38,13 +50,20 @@
             <p id="page-description">Review customer health, support activity, and proposed follow-ups.</p>
           </div>
           <div class="topbar-actions">
-            <span class="environment-pill"><span class="status-dot"></span> Local demo</span>
             <button class="button button-quiet" id="refresh-button">↻ Refresh</button>
           </div>
         </header>
 
-        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <section class="session-bar" aria-label="Current account and workspace">
+          <label class="workspace-picker">Workspace <select id="workspace-select" aria-label="Workspace"></select></label>
+          <span class="role-pill" id="workspace-role"></span>
+          <div class="session-user"><strong id="session-display-name"></strong><span id="session-username"></span></div>
+          <button class="button button-quiet" id="logout-button" type="button">Sign out</button>
+        </section>
+        <div id="workspace-empty" class="panel empty" hidden>No workspace is assigned to this account. Ask your administrator for access.</div>
 
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <div id="workspace-content">
         <section id="view-overview" class="view active">
           <div class="metric-grid">
             <article class="metric-card"><span>Total customers</span><strong id="metric-customers">—</strong><small>CRM records</small></article>
@@ -140,6 +159,7 @@
               <label>Instruction <textarea id="agent-instruction" required minlength="10" maxlength="4000">Find every high-priority customer who has not been contacted for at least 14 days. Return complete customer records and the dataset date.</textarea></label>
               <label>Run with <select id="agent-provider"><option value="fixture">Sample run (no model charge)</option><option value="compatible" disabled>Configured model</option></select></label>
               <button class="button button-primary" type="submit" id="agent-submit">Queue read-only task</button>
+              <p class="muted-copy" id="agent-access-note" hidden>Your role can review tasks. An operator or administrator can submit and cancel tasks.</p>
               <p class="muted-copy" id="agent-provider-note">Sample runs have no model charges. Model access is not enabled for this workspace.</p>
             </form>
             <section class="panel">
@@ -163,18 +183,26 @@
           <div class="panel"><div class="table-wrap"><table><thead><tr><th>Follow-up</th><th>Customer</th><th>Title</th><th>Status</th><th>Approval</th><th>Created</th></tr></thead><tbody id="followup-rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table></div></div>
         </section>
 
+        <section id="view-workspace" class="view">
+          <div class="section-heading"><div><h2>Workspace members</h2><p>Manage the access of existing members. New accounts are provisioned by your administrator.</p></div></div>
+          <div class="panel"><div class="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Actions</th></tr></thead><tbody id="member-rows"></tbody></table></div></div>
+          <div class="section-heading"><div><h2>Recent activity</h2><p>Server-recorded actions and access decisions for this workspace.</p></div></div>
+          <div class="panel"><div class="table-wrap"><table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Outcome</th><th>Target</th></tr></thead><tbody id="audit-rows"></tbody></table></div></div>
+        </section>
+        </div>
+
         <footer>BrowserOps Demo · Synthetic data · No external CRM is connected</footer>
       </main>
     </div>
     <dialog id="proposal-dialog">
-      <form method="dialog" id="proposal-form">
-        <div class="dialog-header"><div><div class="eyebrow">PROPOSED BUSINESS ACTION</div><h2>Create follow-up proposal</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></div>
+      <form id="proposal-form">
+        <div class="dialog-header"><div><div class="eyebrow">PROPOSED BUSINESS ACTION</div><h2>Create follow-up proposal</h2></div><button class="icon-button" type="button" data-close-proposal aria-label="Close">×</button></div>
         <p class="dialog-intro">This creates an approval request only. No CRM record changes until an authorized operator approves it.</p>
         <input type="hidden" id="proposal-customer-id" />
         <label>Customer <input id="proposal-customer-name" readonly /></label>
         <label>Follow-up title <input id="proposal-title" required minlength="3" maxlength="160" value="Schedule customer follow-up" /></label>
         <label>Reason <textarea id="proposal-reason" required minlength="3" maxlength="1000">Customer has not been contacted recently. Review open support tickets before the call.</textarea></label>
-        <div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button class="button button-primary" id="submit-proposal" type="submit">Submit for approval</button></div>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-close-proposal>Cancel</button><button class="button button-primary" id="submit-proposal" type="submit">Submit for approval</button></div>
       </form>
     </dialog>
     <script src="/static/app.js" defer></script>

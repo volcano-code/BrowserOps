@@ -12,11 +12,11 @@ the agent has no tools for them.
 
 | Capability | Current implementation | Remaining work |
 |---|---|---|
-| Application | FastAPI workbench, deterministic SQLite CRM/ticket data, task controls and result timeline | External connectors, authenticated multi-user workbench |
+| Application | Session-authenticated workbench, workspace-specific SQLite CRM/ticket data, task controls and result timeline | External connectors, federated SSO/MFA |
 | Task contract | Natural-language instruction plus validated lookup/filter goal | Broader intent extraction with explicit acceptance contracts |
 | Planning | One structured model decision per loop iteration; deterministic fixture provider or explicit compatible endpoint | Live model quality, robustness, and cost evaluation |
 | Browser execution | Guarded Playwright reads, fresh BrowserContext, fixed tool routing | Isolated worker and network egress enforcement |
-| Approval | Demo proposal, decision, idempotency, and follow-up verification | Authenticated RBAC and immutable approval binding |
+| Approval | Authenticated role-scoped proposal/decision APIs, idempotency, and follow-up verification | Immutable approval payload/authority binding for agent writes |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
 | Evidence | Per-attempt hash journals, summaries, browser evidence, screenshots, transactional queue events | Durable object storage, signatures, retention, access controls |
 | Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, write-outcome reconciliation, deployment process isolation |
@@ -68,7 +68,8 @@ strict typed tasks, lists runs, exposes public lifecycle events, and requests
 cancellation. The browser workbench polls the active view, renders complete saved
 results, and shows the distinction between cancellation requested and cancelled.
 Worker IDs, ownership tokens, idempotency keys, and local artifact paths are omitted
-from public run responses. The API still lacks authentication and tenant isolation.
+from public run responses. Session and current workspace role checks precede access;
+each selected workspace supplies its own queue connection.
 
 `browserops_agent.worker` claims an attempt with a worker identity, fresh random
 lease token, increasing attempt number, and database-clock expiry. Heartbeats,
@@ -104,12 +105,52 @@ retry. New attempts receive separate directories, and only a current owner can
 commit the terminal queue result. Reads and provider charges can still repeat;
 fencing is a result-ownership guarantee, not exactly-once execution.
 
-Queue schema v2 is migrated transactionally. Legacy queued and terminal records are
-preserved; legacy running records become `failed / legacy_worker_interrupted`.
-Operators must stop old workers before migration, since old code has no lease
-checks. SQLite remains a local file shared by processes on one host, not a queue
+Queue schema v3 is migrated transactionally; Round 6 adds trusted submission
+identity and workspace columns without inventing identities for legacy records. Round 4/schema v1 queued and terminal records are
+preserved; its running records become `failed / legacy_worker_interrupted`. Round 5/
+schema v2 runs retain their existing lease state; the upgrade only adds nullable
+submission provenance. Secure workers reject unattributed runs when they are claimed.
+Operators must stop old workers before migration: Round 4 lacks lease checks, while
+Round 5 lacks the identity and workspace checks introduced here. SQLite remains a local file shared by processes on one host, not a queue
 for multiple machines through network storage. See [Round 5](ROUND5.md) for the
 configuration, upgrade sequence, states, and API contract.
+
+## Identity and workspace boundary (Round 6)
+
+`SecurityConfig` defaults to secure mode. The control SQLite catalog stores users,
+scrypt password hashes, hashed opaque sessions and worker capabilities, current
+memberships, and security metadata. Exact Origin plus session CSRF checks protect
+cookie-authenticated mutations. Session data does not authorize a workspace by
+itself: the server rereads current account status and membership on every request.
+The normal browser UI keeps credentials out of web storage and invalidates prior
+workspace requests and visible data when switching or signing out.
+
+`WorkspaceRegistry` supplies one context containing the selected workspace's business
+store/queue, grader database, evidence root, and persisted random database-instance
+binding. HTTP clients provide only a workspace ID. The registry rejects unknown,
+unprovisioned, incorrectly bound, or escaping paths. Imports copy legacy databases
+and preserve their originals. Secure workers reject legacy queued tasks whose
+submission identity is missing.
+
+```mermaid
+flowchart TD
+    User["Authenticated session"] --> Policy["Current workspace role"]
+    Policy --> Context["Trusted workspace context"]
+    Context --> Data["Workspace business data and queue"]
+    Context --> Worker["Workspace worker"]
+    Worker --> Check["Authenticated data binding check"]
+    Check --> Browser["Read-only browser capability"]
+    Worker --> Grader["Same-database grader"]
+    Grader --> Data
+```
+
+The worker capability is separate from task/model content, restricted to reviewed
+reads, bound to one workspace and current submitter authority, and revoked after an
+attempt. The browser adds it after request-policy validation with redirects disabled.
+The supervisor rechecks submitter authority at heartbeats and before accepting a
+result. A host administrator remains trusted; this does not isolate processes from
+the filesystem or network. See [Round 6](ROUND6.md) for cookies, lifetimes, role
+permissions, revocation timing, administration, and migration.
 
 ## Model transport
 
@@ -121,7 +162,7 @@ natural-language understanding or real model behavior.
 Queue submissions and worker execution with the compatible provider require the
 explicit `BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1` gate in both processes. Direct CLI
 runs retain their explicit provider selection. This gate does not replace user
-authentication.
+authorization, which is enforced separately in the workspace API and worker.
 
 The optional compatible gateway uses Chat Completions over HTTPX. Endpoint and model
 selection are explicit configuration; there is no default paid endpoint or automatic
@@ -173,9 +214,10 @@ the expected answer itself, and compares complete records and the dataset clock.
 It also compares before/after hashes of all four tables. The grader does not reuse
 the application's filtering implementation or expose expected answers to the model.
 
-The grader must read the database actually served to the browser. `demo` owns both
-the server and its database; `run --database` relies on the operator to supply the
-matching database. Final-state equality does not detect a transient write that was
+The grader must read the database actually served to the browser. Secure queued
+runs derive it from the trusted workspace context and verify an authenticated
+workspace/database binding before execution. `demo` owns both the server and its
+database; direct `run --database` relies on the operator to supply the matching database. Final-state equality does not detect a transient write that was
 subsequently reverted. Concurrent application writes also invalidate the isolated
 demo assumption.
 
@@ -194,8 +236,8 @@ checks. CodeQL scans first-party code. No real model credentials are required by
 the default validation path.
 
 FastAPI, Pydantic, SQLite, Playwright, and the bounded single-agent runtime implement
-the current slice. Browser Use 1.0.4 remains a comparison adapter. Production identity,
-tenant isolation, approved writes and their recovery rules, external connectors,
-and production deployment remain separate milestones. The current durable queue
+the current slice. Browser Use 1.0.4 remains a comparison adapter. Federated production identity,
+independent host/network isolation, approved agent writes and their recovery rules,
+external connectors, and production deployment remain separate milestones. The current durable queue
 covers only supported read-only tasks on one host. Optional frameworks are considered only when
 these workloads and measurements establish a need.

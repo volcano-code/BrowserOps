@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from browserops_browser import ControlledBrowserSession
 
 from .contracts import AgentTask, RunLimits
@@ -31,7 +33,56 @@ from .tools import ReadOnlyToolRegistry
 from .trace import write_json
 
 if TYPE_CHECKING:
+    from browserops_demo.identity import IdentityStore
     from browserops_demo.store import DemoStore
+    from browserops_demo.workspaces import WorkspaceContext, WorkspaceRegistry
+
+
+class WorkspaceBindingError(Exception):
+    """The HTTP data source does not match the worker's trusted workspace DB."""
+
+
+async def _verify_workspace_binding(security: dict[str, str]) -> None:
+    # This is a host-controlled handshake, never a tool exposed to a model.
+    # A random DB-instance binding detects stale copies even when fixture rows
+    # and logical workspace IDs are identical.
+    try:
+        async with httpx.AsyncClient(
+            timeout=5.0, follow_redirects=False, trust_env=False
+        ) as client:
+            response = await client.get(
+                security["origin"] + "/api/workspace",
+                headers={
+                    "Authorization": "Bearer " + security["service_token"],
+                    "X-Workspace-ID": security["workspace_id"],
+                },
+            )
+        if response.status_code != 200 or len(response.content) > 16_384:
+            raise WorkspaceBindingError
+        body = response.json()
+        if (
+            not isinstance(body, dict)
+            or body.get("id") != security["workspace_id"]
+            or body.get("data_binding") != security["data_binding"]
+        ):
+            raise WorkspaceBindingError
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        raise WorkspaceBindingError from exc
+
+
+def _submission_authorized(
+    run: dict[str, Any], context: WorkspaceContext, identity: IdentityStore
+) -> bool:
+    from browserops_demo.security import allows
+
+    if run.get("workspace_id") != context.id or not isinstance(run.get("submitted_by"), str):
+        return False
+    user = identity.get_user_by_id(run["submitted_by"])
+    return bool(
+        user
+        and user["active"]
+        and allows(identity.membership(user["id"], context.id), "agent.submit")
+    )
 
 
 @dataclass(frozen=True)
@@ -87,13 +138,29 @@ def _gateway(provider: str) -> ModelGateway:
 
 async def _execute(run: dict[str, Any], artifact_dir: Path, database_path: str) -> dict[str, Any]:
     task = AgentTask.model_validate_json(run["task_json"])
-    origin = os.getenv("BROWSEROPS_AGENT_ORIGIN", "http://127.0.0.1:3100")
+    security = run.get("_security")
+    origin = (
+        security["origin"]
+        if security
+        else os.getenv("BROWSEROPS_AGENT_ORIGIN", "http://127.0.0.1:3100")
+    )
+    origin_headers = None
+    if security:
+        await _verify_workspace_binding(security)
+        origin_headers = {
+            origin: {
+                "Authorization": "Bearer " + security["service_token"],
+                "X-Workspace-ID": security["workspace_id"],
+            }
+        }
     limits = RunLimits(
         max_steps=int(os.getenv("BROWSEROPS_AGENT_MAX_STEPS", "8")),
         timeout_seconds=float(os.getenv("BROWSEROPS_AGENT_TIMEOUT_SECONDS", "90")),
     )
     gateway = _gateway(run["provider"])
-    async with ControlledBrowserSession({origin}, artifact_dir) as session:
+    async with ControlledBrowserSession(
+        {origin}, artifact_dir, origin_headers=origin_headers
+    ) as session:
         result = await ReadOnlyAgent(gateway, limits).run(
             task,
             ReadOnlyToolRegistry(session, origin),
@@ -109,8 +176,8 @@ async def _watch_parent(supervisor_pid: int) -> None:
 
 
 async def _child_attempt(artifact_dir: Path, database_path: str) -> int:
-    # Only trusted task/provider data crosses stdin. Credentials remain environment
-    # configuration, and lease capabilities never enter model context or artifacts.
+    # Trusted attempt capabilities cross a private stdin pipe, separately from
+    # task_json. They never enter process arguments, model context or artifacts.
     payload = sys.stdin.buffer.read(65_537)
     if len(payload) > 65_536:
         return 2
@@ -144,6 +211,8 @@ async def _child_attempt(artifact_dir: Path, database_path: str) -> int:
         outcome = {"error_code": "worker_interrupted"}
     except GatewayError as exc:
         outcome = {"error_code": exc.code}
+    except WorkspaceBindingError:
+        outcome = {"error_code": "workspace_binding_failed"}
     except Exception:
         outcome = {"error_code": "worker_execution_failed"}
     finally:
@@ -183,6 +252,7 @@ async def _spawn_attempt(
                     "provider": run["provider"],
                     "supervisor_pid": os.getpid(),
                     "shutdown_seconds": run.get("_shutdown_seconds", 10.0),
+                    "_security": run.get("_security"),
                 }
             ).encode("utf-8")
         )
@@ -222,11 +292,23 @@ async def _watch_lease(
     run: dict[str, Any],
     settings: WorkerSettings,
     stop: asyncio.Event | None,
+    context: WorkspaceContext | None = None,
+    identity: IdentityStore | None = None,
+    service_token: str | None = None,
 ) -> str:
     while True:
         if stop is not None and stop.is_set():
             return "worker_shutdown"
         try:
+            if context is not None and identity is not None:
+                if not await asyncio.to_thread(_submission_authorized, run, context, identity):
+                    return "authorization_revoked"
+                if (
+                    service_token is None
+                    or await asyncio.to_thread(identity.authenticate_service_token, service_token)
+                    is None
+                ):
+                    return "authorization_revoked"
             current = await asyncio.to_thread(
                 queue.heartbeat_agent_run,
                 run["id"],
@@ -296,6 +378,76 @@ async def process_one_run_async(
     worker_id: str | None = None,
     settings: WorkerSettings | None = None,
     stop: asyncio.Event | None = None,
+    workspace_id: str | None = None,
+    registry: WorkspaceRegistry | None = None,
+    identity: IdentityStore | None = None,
+) -> dict[str, Any] | None:
+    """Resolve one trusted workspace before touching its queue, grader or evidence."""
+    from browserops_demo.identity import IdentityStore
+    from browserops_demo.security import SecurityConfig, normalize_public_origin
+    from browserops_demo.workspaces import WorkspaceRegistry
+
+    config = registry.config if registry is not None else SecurityConfig.from_env()
+    owned_identity = False
+    owned_registry = False
+    context = None
+    origin = None
+    try:
+        if config.mode == "secure":
+            if not workspace_id:
+                raise ValueError("secure workers require --workspace")
+            if registry is not None:
+                if identity is not None and identity is not registry.identity:
+                    raise ValueError("worker and registry must share the same identity store")
+                identity = registry.identity
+            if identity is None:
+                identity = IdentityStore(config.identity_path)
+                owned_identity = True
+            if registry is None:
+                registry = WorkspaceRegistry(config, identity)
+                owned_registry = True
+            context = registry.get(workspace_id)
+            if queue is not None and queue is not context.store:
+                raise ValueError("worker queue must be the trusted workspace store")
+            if output_root is not None and Path(output_root).resolve() != context.artifact_root:
+                raise ValueError("secure artifacts must remain in the workspace directory")
+            queue = context.store
+            output_root = context.artifact_root
+            origin = normalize_public_origin(
+                os.getenv("BROWSEROPS_AGENT_ORIGIN", config.public_origin),
+                allow_insecure_http=config.allow_insecure_http,
+            )
+        elif workspace_id is not None or registry is not None or identity is not None:
+            raise ValueError("demo workers cannot accept secure workspace configuration")
+        return await _process_one_run_async(
+            output_root,
+            run_id,
+            queue=queue,
+            worker_id=worker_id,
+            settings=settings,
+            stop=stop,
+            context=context,
+            identity=identity,
+            origin=origin,
+        )
+    finally:
+        if owned_registry and registry is not None:
+            registry.close()
+        if owned_identity and identity is not None:
+            identity.close()
+
+
+async def _process_one_run_async(
+    output_root: str | Path | None,
+    run_id: str | None,
+    *,
+    queue: DemoStore | None,
+    worker_id: str | None,
+    settings: WorkerSettings | None,
+    stop: asyncio.Event | None,
+    context: WorkspaceContext | None,
+    identity: IdentityStore | None,
+    origin: str | None,
 ) -> dict[str, Any] | None:
     """Recover expired read-only work, claim one attempt, and supervise its child."""
     settings = settings or WorkerSettings.from_env()
@@ -318,7 +470,23 @@ async def process_one_run_async(
     monitor: asyncio.Task[str] | None = None
     waiter: asyncio.Task[int] | None = None
     spawner: asyncio.Task[asyncio.subprocess.Process] | None = None
+    service_token: str | None = None
     try:
+        security = None
+        if context is not None and identity is not None:
+            if not await asyncio.to_thread(_submission_authorized, run, context, identity):
+                return await _finish(queue, run, "failed", code="authorization_revoked")
+            service_token = identity.issue_service_token(
+                context.id,
+                run["submitted_by"],
+                ttl_seconds=min(3600, settings.attempt_timeout_seconds + 60),
+            )
+            security = {
+                "origin": origin,
+                "workspace_id": context.id,
+                "data_binding": context.data_binding,
+                "service_token": service_token,
+            }
         if (
             run["provider"] == "compatible"
             and os.getenv("BROWSEROPS_AGENT_ALLOW_COMPATIBLE") != "1"
@@ -330,6 +498,8 @@ async def process_one_run_async(
             output_root or os.getenv("BROWSEROPS_AGENT_ARTIFACT_DIR", "artifacts/agent-runs")
         )
         directory = root.resolve() / run["id"] / f"attempt-{run['attempt_count']:03d}"
+        if context is not None and not directory.resolve().is_relative_to(context.artifact_root):
+            return await _finish(queue, run, "failed", code="workspace_artifact_path_invalid")
         directory.mkdir(parents=True, exist_ok=False)
         registered = await asyncio.to_thread(
             queue.set_agent_run_artifact_dir,
@@ -356,11 +526,14 @@ async def process_one_run_async(
             return _lost_result(run)
         if current["cancel_requested_at"] is not None:
             return await _finish(queue, run, "cancelled", code="cancel_requested")
-        monitor = asyncio.create_task(_watch_lease(queue, run, settings, stop))
+        monitor = asyncio.create_task(
+            _watch_lease(queue, run, settings, stop, context, identity, service_token)
+        )
         spawner = asyncio.create_task(
             _spawn_attempt(
-                {**run, "_shutdown_seconds": settings.shutdown_seconds},
-                directory, str(Path(queue.db_path).resolve()),
+                {**run, "_shutdown_seconds": settings.shutdown_seconds, "_security": security},
+                directory,
+                str(Path(queue.db_path).resolve()),
             )
         )
         launched, _ = await asyncio.wait(
@@ -398,6 +571,14 @@ async def process_one_run_async(
             return await _finish(queue, run, "failed", code="worker_deadline_exceeded")
         if waiter.result() != 0:
             return await _finish(queue, run, "failed", code="worker_process_failed")
+        if context is not None and identity is not None:
+            if (
+                not await asyncio.to_thread(_submission_authorized, run, context, identity)
+                or service_token is None
+                or await asyncio.to_thread(identity.authenticate_service_token, service_token)
+                is None
+            ):
+                return await _finish(queue, run, "failed", code="authorization_revoked")
         result_file = directory / "worker-result.json"
         if result_file.stat().st_size > 2_000_000:
             return await _finish(queue, run, "failed", code="worker_result_too_large")
@@ -444,6 +625,8 @@ async def process_one_run_async(
         if waiter is not None:
             with suppress(asyncio.CancelledError):
                 await waiter
+        if service_token is not None and identity is not None:
+            identity.revoke_service_token(service_token)
 
 
 def process_one_run(
@@ -453,6 +636,9 @@ def process_one_run(
     queue: DemoStore | None = None,
     worker_id: str | None = None,
     settings: WorkerSettings | None = None,
+    workspace_id: str | None = None,
+    registry: WorkspaceRegistry | None = None,
+    identity: IdentityStore | None = None,
 ) -> dict[str, Any] | None:
     return asyncio.run(
         process_one_run_async(
@@ -461,6 +647,9 @@ def process_one_run(
             queue=queue,
             worker_id=worker_id,
             settings=settings,
+            workspace_id=workspace_id,
+            registry=registry,
+            identity=identity,
         )
     )
 
@@ -480,6 +669,7 @@ async def _serve(args: argparse.Namespace) -> int:
             worker_id=worker_id,
             settings=settings,
             stop=stop,
+            workspace_id=args.workspace,
         )
         if result is not None or not args.loop:
             print(json.dumps(result or {"status": "queue_empty"}, ensure_ascii=False), flush=True)
@@ -510,6 +700,7 @@ def add_worker_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--run-id", help="claim only this run; incompatible with --loop")
     parser.add_argument("--worker-id", help="operator label; defaults to a unique worker identity")
     parser.add_argument("--output-root", type=Path)
+    parser.add_argument("--workspace", help="trusted workspace ID; required in secure mode")
 
 
 def run_worker_command(args: argparse.Namespace) -> int:

@@ -79,6 +79,63 @@ def _finish(queue: DemoStore, attempt: dict[str, Any]) -> bool:
     )
 
 
+def test_round5_schema_upgrade_preserves_events_results_and_missing_provenance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "round5.sqlite3"
+    old = DemoStore(path)
+    try:
+        _enqueue(old, run_id="RUN-FINISHED")
+        attempt = _claim(old)
+        assert _finish(old, attempt)
+        _enqueue(old, run_id="RUN-PENDING")
+        before = old.list_agent_runs()
+        events = old.list_agent_run_events("RUN-FINISHED")
+    finally:
+        old.close()
+    # Restore the exact Round 5 column set and metadata to exercise the additive
+    # migration rather than simply reopening a freshly created Round 6 database.
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE agent_runs DROP COLUMN submitted_by")
+        connection.execute("ALTER TABLE agent_runs DROP COLUMN workspace_id")
+        connection.execute(
+            "UPDATE browserops_schema_meta SET version=2 WHERE name='agent_queue'"
+        )
+    upgraded = DemoStore(path)
+    try:
+        assert upgraded.list_agent_runs() == before
+        assert upgraded.list_agent_run_events("RUN-FINISHED") == events
+        assert all(row["submitted_by"] is None for row in upgraded.list_agent_runs())
+        assert all(row["workspace_id"] is None for row in upgraded.list_agent_runs())
+        with sqlite3.connect(path) as connection:
+            assert connection.execute(
+                "SELECT version FROM browserops_schema_meta WHERE name='agent_queue'"
+            ).fetchone()[0] == 3
+    finally:
+        upgraded.close()
+
+
+@pytest.mark.parametrize("changes", [
+    {"submitted_by": "USR-other"}, {"workspace_id": "beta"},
+    {"submitted_by": None, "workspace_id": None},
+])
+def test_submission_provenance_is_immutable_under_idempotent_replay(
+    queue: DemoStore, changes: dict[str, Any],
+) -> None:
+    args = {
+        "run_id": "RUN-IDENTITY", "task_id": "LEASE-CUSTOMER-001", "task_json": _task(),
+        "provider": "fixture", "idempotency_key": "provenance-replay-key",
+        "submitted_by": "USR-actor", "workspace_id": "alpha",
+    }
+    first, created = queue.create_agent_run(**args)
+    assert created
+    repeated, created = queue.create_agent_run(**args)
+    assert not created and repeated == first
+    with pytest.raises(ValueError, match="idempotency"):
+        queue.create_agent_run(**{**args, **changes})
+    assert queue.get_agent_run(first["id"]) == first
+
+
 def test_independent_connections_cannot_claim_the_same_task(
     queue: DemoStore, clock: QueueClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

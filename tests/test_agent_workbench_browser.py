@@ -16,7 +16,13 @@ from playwright.async_api import Route, async_playwright, expect
 
 import browserops_demo.app as app_module
 from browserops_agent.worker import process_one_run
+from browserops_demo.security import SecurityConfig
 from browserops_demo.store import DemoStore
+
+
+@pytest.fixture(autouse=True)
+def explicit_demo_worker_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BROWSEROPS_AUTH_MODE", "demo")
 
 
 @pytest.fixture
@@ -30,7 +36,12 @@ def workbench_server(
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     server = uvicorn.Server(
-        uvicorn.Config(app_module.app, host="127.0.0.1", port=port, log_level="error")
+        uvicorn.Config(
+            app_module.create_app(SecurityConfig(mode="demo")),
+            host="127.0.0.1",
+            port=port,
+            log_level="error",
+        )
     )
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
@@ -81,8 +92,9 @@ async def test_workbench_submits_executes_and_auto_refreshes_verified_result(
             await expect(page.locator("#agent-inactive-days")).to_be_disabled()
             await expect(page.locator("#agent-ticket-customer-id")).to_be_disabled()
             async with page.expect_response(
-                lambda response: response.url.endswith("/api/agent/runs")
-                and response.request.method == "POST"
+                lambda response: (
+                    response.url.endswith("/api/agent/runs") and response.request.method == "POST"
+                )
             ) as submission:
                 await page.locator("#agent-submit").click()
             response = await submission.value
@@ -137,8 +149,9 @@ async def test_workbench_cancels_queued_task_and_disables_hidden_validation(
                 "Find all open support tickets and return complete ticket records."
             )
             async with page.expect_response(
-                lambda response: response.url.endswith("/api/agent/runs")
-                and response.request.method == "POST"
+                lambda response: (
+                    response.url.endswith("/api/agent/runs") and response.request.method == "POST"
+                )
             ) as submission:
                 await page.locator("#agent-submit").click()
             response = await submission.value

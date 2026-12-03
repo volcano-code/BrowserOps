@@ -1,51 +1,75 @@
-"""FastAPI application for the BrowserOps CRM and support operations demo."""
+"""Workspace-scoped CRM API and session-authenticated operations workbench."""
 
-from __future__ import annotations
-
+import hmac
 import json
 import os
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from browserops_agent.contracts import AgentTask
 
-from .store import store
-
-app = FastAPI(
-    title="BrowserOps CRM Operations Demo",
-    version="0.2.0",
-    description=(
-        "A deterministic demo for customer worklists, support-ticket context, "
-        "approval-bound follow-up creation, and independent verification."
-    ),
-)
+from .identity import AuthenticationError, IdentityStore, RateLimitError, SessionGrant
+from .security import SESSION_TTL_SECONDS, SecurityConfig, allows
+from .store import DemoStore, store
+from .workspaces import WorkspaceRegistry
 
 STATIC_DIR = Path(__file__).parent / "static"
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 class FollowupProposal(BaseModel):
-    customer_id: str = Field(min_length=1)
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    customer_id: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=3, max_length=160)
     reason: str = Field(min_length=3, max_length=1000)
-    created_by: str = Field(default="demo-user", min_length=1, max_length=80)
+    # Compatibility inputs are never trusted as identity in secure mode.
+    created_by: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class ApprovalDecision(BaseModel):
-    approver: str = Field(min_length=1, max_length=80)
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    approver: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class AgentRunSubmission(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     task: AgentTask
     provider: Literal["fixture", "compatible"] = "fixture"
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class MembershipUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    role: Literal["viewer", "operator", "approver", "admin"]
+
+
+@dataclass(frozen=True)
+class Authority:
+    user_id: str
+    workspace_id: str
+    workspace_name: str
+    role: str
+    store: DemoStore
+    data_binding: str
+    mode: str
 
 
 def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
@@ -66,6 +90,8 @@ def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
         "last_heartbeat_at": record["last_heartbeat_at"],
         "lease_expires_at": record["lease_expires_at"],
         "cancel_requested_at": record["cancel_requested_at"],
+        "submitted_by": record.get("submitted_by"),
+        "workspace_id": record.get("workspace_id"),
     }
 
 
@@ -76,207 +102,525 @@ def _allowed_agent_providers() -> list[str]:
     return providers
 
 
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "browserops-demo-saas"}
-
-
-@app.get("/api/summary")
-def summary() -> dict[str, int]:
-    customers = store.list_customers()
-    tickets = store.list_tickets()
-    approvals = store.list_approvals()
-    followups = store.list_followups()
-    return {
-        "customers": len(customers),
-        "high_priority_customers": sum(
-            1 for customer in customers if customer["priority"] == "high"
-        ),
-        "open_tickets": sum(1 for ticket in tickets if ticket["status"] == "open"),
-        "pending_approvals": sum(
-            1 for approval in approvals if approval["status"] == "pending"
-        ),
-        "followups": len(followups),
-    }
-
-
-@app.post("/api/agent/runs", status_code=202)
-def enqueue_agent_run(
-    payload: AgentRunSubmission,
-    idempotency_key: Annotated[
-        str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
-    ],
-) -> dict[str, object]:
-    if payload.provider not in _allowed_agent_providers():
-        raise HTTPException(status_code=403, detail="compatible provider is not enabled")
-    task_json = payload.task.model_dump_json()
-    run_id = f"RUN-{uuid.uuid4().hex[:16].upper()}"
-    try:
-        record, created = store.create_agent_run(
-            run_id=run_id,
-            task_id=payload.task.task_id,
-            task_json=task_json,
-            provider=payload.provider,
-            idempotency_key=idempotency_key,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"run": _public_agent_run(record), "created": created}
-
-
-@app.get("/api/agent/runs")
-def list_agent_runs(
-    limit: Annotated[int, Query(ge=1, le=100)] = 25,
-) -> dict[str, object]:
-    records = store.list_agent_runs(limit)
-    return {
-        "items": [_public_agent_run(record) for record in records],
-        "count": len(records),
-        "allowed_providers": _allowed_agent_providers(),
-    }
-
-
-@app.get("/api/agent/runs/{run_id}")
-def get_agent_run(run_id: str) -> dict[str, object]:
-    record = store.get_agent_run(run_id)
-    if record is None:
-        raise HTTPException(status_code=404, detail="agent run not found")
-    return {"run": _public_agent_run(record)}
-
-
-@app.post("/api/agent/runs/{run_id}/cancel")
-def cancel_agent_run(run_id: str) -> dict[str, object]:
-    record = store.request_agent_run_cancel(run_id)
-    if record is None:
-        raise HTTPException(status_code=404, detail="agent run not found")
-    return {"run": _public_agent_run(record)}
-
-
-@app.get("/api/agent/runs/{run_id}/events")
-def agent_run_events(run_id: str) -> dict[str, object]:
-    if store.get_agent_run(run_id) is None:
-        raise HTTPException(status_code=404, detail="agent run not found")
-    # Only stable lifecycle metadata crosses the API boundary. Ownership tokens,
-    # filesystem paths, and provider credentials are never part of this response.
-    events = [
-        {key: event[key] for key in ("kind", "attempt_count", "created_at", "code")}
-        for event in store.list_agent_run_events(run_id)
-    ]
-    return {"items": events, "count": len(events)}
-
-
-@app.get("/crm/customers")
-def customers(
-    priority: Annotated[str | None, Query()] = None,
-    inactive_days: Annotated[int | None, Query(ge=0, le=365)] = None,
-) -> dict[str, object]:
-    if priority and priority not in {"low", "medium", "high"}:
-        raise HTTPException(status_code=422, detail="invalid priority")
-    rows = store.list_customers(priority=priority, inactive_days=inactive_days)
-    return {"items": rows, "count": len(rows), "as_of": store.as_of_date.isoformat()}
-
-
-@app.get("/crm/customers/{customer_id}")
-def customer(customer_id: str) -> dict[str, object]:
-    row = store.get_customer(customer_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="customer not found")
-    return {"customer": row, "tickets": store.list_tickets(customer_id=customer_id)}
-
-
-@app.get("/tickets")
-def tickets(
-    status: Annotated[str | None, Query()] = None,
-    customer_id: Annotated[str | None, Query()] = None,
-) -> dict[str, object]:
-    if status and status not in {"open", "closed"}:
-        raise HTTPException(status_code=422, detail="invalid ticket status")
-    rows = store.list_tickets(status=status, customer_id=customer_id)
-    return {"items": rows, "count": len(rows)}
-
-
-@app.get("/followups")
-def followups() -> dict[str, object]:
-    rows = store.list_followups()
-    return {"items": rows, "count": len(rows)}
-
-
-@app.post("/approvals", status_code=201)
-def create_approval(
-    payload: FollowupProposal,
-    idempotency_key: Annotated[
-        str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
-    ],
-) -> dict[str, object]:
-    try:
-        approval, created = store.create_approval(
-            customer_id=payload.customer_id,
-            title=payload.title,
-            reason=payload.reason,
-            idempotency_key=idempotency_key,
-            created_by=payload.created_by,
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="customer not found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"approval": approval, "created": created}
-
-
-@app.get("/approvals")
-def approvals(
-    status: Annotated[str | None, Query()] = None,
-) -> dict[str, object]:
-    if status and status not in {"pending", "approved", "rejected"}:
-        raise HTTPException(status_code=422, detail="invalid approval status")
-    rows = store.list_approvals(status=status)
-    return {"items": rows, "count": len(rows)}
-
-
-@app.post("/approvals/{approval_id}/approve")
-def approve(
-    approval_id: str, decision: ApprovalDecision
-) -> dict[str, object]:
-    try:
-        approval, followup, created = store.approve_approval(
-            approval_id, decision.approver
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="approval not found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    verified = store.verify_followup(
-        followup["id"], approval["customer_id"], approval["title"]
+def create_app(
+    config: SecurityConfig | None = None,
+    identity: IdentityStore | None = None,
+    registry: WorkspaceRegistry | None = None,
+) -> FastAPI:
+    security = (
+        config
+        if config is not None
+        else (registry.config if registry is not None else SecurityConfig.from_env())
     )
-    return {
-        "approval": approval,
-        "followup": followup,
-        "created": created,
-        "verified": verified,
-        "verification_status": "verified" if verified else "failed",
-    }
+    if registry is not None and registry.config != security:
+        raise ValueError("application and registry security configurations must match")
+    if registry is not None and identity is not None and identity is not registry.identity:
+        raise ValueError("application and registry must share the same identity store")
+    identities = (
+        identity
+        if identity is not None
+        else registry.identity
+        if registry is not None
+        else (IdentityStore(security.identity_path) if security.mode == "secure" else None)
+    )
+    workspaces = (
+        registry
+        if registry is not None
+        else (WorkspaceRegistry(security, identities) if identities is not None else None)
+    )
+    application = FastAPI(
+        title="BrowserOps CRM Operations Workbench",
+        version="0.3.0",
+        description="Workspace-scoped operations with revocable sessions and role checks.",
+    )
+    application.state.security_config = security
+    application.state.identity = identities
+    application.state.registry = workspaces
+    application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-
-@app.post("/approvals/{approval_id}/reject")
-def reject(
-    approval_id: str, decision: ApprovalDecision
-) -> dict[str, object]:
-    try:
-        approval, changed = store.reject_approval(
-            approval_id, decision.approver
+    @application.middleware("http")
+    async def response_policy(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'self'"
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="approval not found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"approval": approval, "changed": changed}
+        if security.secure_cookies:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        route_path = getattr(request.scope.get("route"), "path", None)
+        if identities is not None and route_path not in {None, "/", "/health", "/api/health"}:
+            denied = response.status_code >= 400
+            service_read = getattr(request.state, "auth_kind", None) == "service"
+            if denied or request.method not in SAFE_METHODS or service_read:
+                identities.audit(
+                    "http.denied"
+                    if denied
+                    else "service.read"
+                    if service_read
+                    else "http.mutation",
+                    user_id=getattr(request.state, "user_id", None),
+                    workspace_id=getattr(request.state, "workspace_id", None),
+                    target=f"{request.method} {route_path}",
+                    outcome="denied" if denied else "allowed",
+                )
+        return response
+
+    @application.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _exception: RequestValidationError):
+        # Validation responses never echo passwords or submitted task content.
+        return JSONResponse(status_code=422, content={"detail": "invalid request data"})
+
+    def exact_origin(request: Request) -> None:
+        if request.headers.getlist("origin") != [security.public_origin]:
+            raise HTTPException(status_code=403, detail="request origin is not allowed")
+
+    def session_response(grant: SessionGrant | None = None) -> dict[str, object]:
+        if security.mode == "demo":
+            return {
+                "mode": "demo",
+                "authenticated": True,
+                "user": {"id": "demo-user", "username": "demo", "display_name": "Demo Operator"},
+                "csrf_token": None,
+                "workspaces": [{"id": "demo", "name": "Demo workspace", "role": "admin"}],
+            }
+        assert grant is not None and identities is not None
+        return {
+            "mode": "secure",
+            "authenticated": True,
+            "user": {key: grant.user[key] for key in ("id", "username", "display_name")},
+            "csrf_token": grant.csrf_token,
+            "workspaces": identities.list_workspaces(str(grant.user["id"])),
+        }
+
+    def credentials(request: Request) -> tuple[str, str]:
+        auth_headers = request.headers.getlist("authorization")
+        cookie_count = sum(
+            part.partition("=")[0].strip() == security.cookie_name
+            for raw in request.headers.getlist("cookie")
+            for part in raw.split(";")
+        )
+        if len(auth_headers) > 1 or cookie_count > 1 or (auth_headers and cookie_count):
+            raise HTTPException(status_code=401, detail="ambiguous credentials")
+        if auth_headers:
+            parts = auth_headers[0].split(" ")
+            if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+                raise HTTPException(status_code=401, detail="invalid credentials")
+            return "service", parts[1]
+        token = request.cookies.get(security.cookie_name)
+        if cookie_count != 1 or not token:
+            raise HTTPException(status_code=401, detail="authentication required")
+        return "session", token
+
+    def cookie_session(request: Request) -> SessionGrant:
+        assert identities is not None
+        kind, token = credentials(request)
+        if kind != "session":
+            raise HTTPException(status_code=401, detail="a user session is required")
+        grant = identities.authenticate_session(token)
+        if grant is None:
+            raise HTTPException(status_code=401, detail="session is expired or invalid")
+        request.state.user_id = str(grant.user["id"])
+        request.state.auth_kind = "session"
+        if request.method not in SAFE_METHODS:
+            exact_origin(request)
+            csrf = request.headers.getlist("x-csrf-token")
+            if len(csrf) != 1 or not hmac.compare_digest(
+                csrf[0].encode("utf-8"), grant.csrf_token.encode("utf-8")
+            ):
+                raise HTTPException(status_code=403, detail="valid CSRF token is required")
+        return grant
+
+    def require(permission: str):
+        def authorize(request: Request) -> Authority:
+            if security.mode == "demo":
+                return Authority(
+                    "demo-user",
+                    "demo",
+                    "Demo workspace",
+                    "admin",
+                    store,
+                    "demo",
+                    "demo",
+                )
+            assert identities is not None and workspaces is not None
+            kind, token = credentials(request)
+            service = None
+            if kind == "session":
+                grant = cookie_session(request)
+                user_id = str(grant.user["id"])
+            else:
+                service = identities.authenticate_service_token(token)
+                if service is None:
+                    raise HTTPException(status_code=401, detail="invalid service credentials")
+                user_id = str(service["user_id"])
+                request.state.user_id = user_id
+                request.state.auth_kind = "service"
+            selected = request.headers.getlist("x-workspace-id")
+            if len(selected) != 1 or not selected[0]:
+                raise HTTPException(status_code=400, detail="one X-Workspace-ID header is required")
+            workspace_id = selected[0]
+            # Membership is refreshed for every request; client IDs never become paths.
+            role = identities.membership(user_id, workspace_id)
+            if role is None or (service is not None and service["workspace_id"] != workspace_id):
+                raise HTTPException(status_code=404, detail="workspace not found")
+            request.state.workspace_id = workspace_id
+            if service is not None:
+                route_path = getattr(request.scope.get("route"), "path", "")
+                if request.method not in {"GET", "HEAD"} or route_path not in {
+                    "/api/summary",
+                    "/api/workspace",
+                    "/crm/customers",
+                    "/crm/customers/{customer_id}",
+                    "/tickets",
+                    "/followups",
+                    "/approvals",
+                }:
+                    raise HTTPException(status_code=403, detail="service capability is read-only")
+            elif not allows(role, permission):
+                raise HTTPException(
+                    status_code=403, detail="workspace role does not permit this action"
+                )
+            try:
+                workspace = workspaces.get(workspace_id)
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(status_code=404, detail="workspace not found") from exc
+            return Authority(
+                user_id,
+                workspace.id,
+                workspace.name,
+                role,
+                workspace.store,
+                workspace.data_binding,
+                "secure",
+            )
+
+        return authorize
+
+    @application.get("/", include_in_schema=False)
+    def index() -> HTMLResponse:
+        # Only an explicit server-side demo configuration permits an auth-free
+        # workbench bootstrap. The static template itself defaults to secure.
+        mode = "demo" if security.mode == "demo" else "secure"
+        markup = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            markup.replace('data-auth-mode="secure"', f'data-auth-mode="{mode}"', 1)
+        )
+
+    @application.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "browserops-demo-saas"}
+
+    @application.get("/api/health")
+    def api_health() -> dict[str, str]:
+        return {"status": "ok", "service": "browserops-demo-api"}
+
+    @application.get("/api/auth/session")
+    def auth_session(request: Request) -> dict[str, object]:
+        return session_response(None if security.mode == "demo" else cookie_session(request))
+
+    @application.post("/api/auth/login")
+    def login(payload: LoginRequest, request: Request, response: Response) -> dict[str, object]:
+        if security.mode == "demo":
+            return session_response()
+        assert identities is not None
+        exact_origin(request)
+        content_types = request.headers.getlist("content-type")
+        if (
+            len(content_types) != 1
+            or content_types[0].partition(";")[0].strip().lower() != "application/json"
+        ):
+            raise HTTPException(status_code=415, detail="application/json is required")
+        if request.headers.getlist("authorization"):
+            raise HTTPException(status_code=401, detail="a user login is required")
+        try:
+            grant = identities.login(
+                payload.username,
+                payload.password,
+                peer=request.client.host if request.client is not None else "unknown",
+            )
+        except RateLimitError as exc:
+            raise HTTPException(
+                status_code=429, detail="too many login attempts; try again later"
+            ) from exc
+        except AuthenticationError as exc:
+            raise HTTPException(status_code=401, detail="invalid username or password") from exc
+        request.state.user_id = str(grant.user["id"])
+        response.set_cookie(
+            security.cookie_name,
+            grant.token,
+            max_age=SESSION_TTL_SECONDS,
+            secure=security.secure_cookies,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return session_response(grant)
+
+    @application.post("/api/auth/logout")
+    def logout(request: Request, response: Response) -> dict[str, bool]:
+        if security.mode == "secure":
+            assert identities is not None
+            grant = cookie_session(request)
+            identities.logout(grant.token)
+            response.delete_cookie(
+                security.cookie_name,
+                path="/",
+                secure=security.secure_cookies,
+                httponly=True,
+                samesite="strict",
+            )
+        return {"logged_out": True}
+
+    @application.api_route("/api/workspace", methods=["GET", "HEAD"])
+    def workspace_info(auth: Annotated[Authority, Depends(require("read"))]) -> dict[str, str]:
+        return {
+            "id": auth.workspace_id,
+            "name": auth.workspace_name,
+            "data_binding": auth.data_binding,
+        }
+
+    @application.get("/api/workspace/members")
+    def members(
+        auth: Annotated[Authority, Depends(require("members.manage"))],
+    ) -> dict[str, object]:
+        rows = identities.list_members(auth.workspace_id) if identities is not None else []
+        return {"items": rows, "count": len(rows)}
+
+    @application.put("/api/workspace/members/{user_id}")
+    def update_member(
+        user_id: str,
+        payload: MembershipUpdate,
+        auth: Annotated[Authority, Depends(require("members.manage"))],
+    ) -> dict[str, object]:
+        if identities is None:
+            raise HTTPException(
+                status_code=404, detail="workspace administration requires secure mode"
+            )
+        try:
+            identities.set_membership(
+                user_id, auth.workspace_id, payload.role, actor_id=auth.user_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"member": {"user_id": user_id, "role": payload.role}}
+
+    @application.delete("/api/workspace/members/{user_id}")
+    def delete_member(
+        user_id: str,
+        auth: Annotated[Authority, Depends(require("members.manage"))],
+    ) -> dict[str, object]:
+        if identities is None:
+            raise HTTPException(
+                status_code=404, detail="workspace administration requires secure mode"
+            )
+        try:
+            identities.remove_membership(user_id, auth.workspace_id, actor_id=auth.user_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"removed": True, "user_id": user_id}
+
+    @application.get("/api/workspace/audit")
+    def audit_log(
+        auth: Annotated[Authority, Depends(require("audit.read"))],
+        limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    ) -> dict[str, object]:
+        rows = identities.list_audit(auth.workspace_id, limit) if identities is not None else []
+        return {"items": rows, "count": len(rows)}
+
+    @application.api_route("/api/summary", methods=["GET", "HEAD"])
+    def summary(auth: Annotated[Authority, Depends(require("read"))]) -> dict[str, int]:
+        customers = auth.store.list_customers()
+        tickets = auth.store.list_tickets()
+        approvals = auth.store.list_approvals()
+        return {
+            "customers": len(customers),
+            "high_priority_customers": sum(
+                customer["priority"] == "high" for customer in customers
+            ),
+            "open_tickets": sum(ticket["status"] == "open" for ticket in tickets),
+            "pending_approvals": sum(approval["status"] == "pending" for approval in approvals),
+            "followups": len(auth.store.list_followups()),
+        }
+
+    @application.post("/api/agent/runs", status_code=202)
+    def enqueue_agent_run(
+        payload: AgentRunSubmission,
+        auth: Annotated[Authority, Depends(require("agent.submit"))],
+        idempotency_key: Annotated[
+            str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
+        ],
+    ) -> dict[str, object]:
+        if payload.provider not in _allowed_agent_providers():
+            raise HTTPException(status_code=403, detail="compatible provider is not enabled")
+        try:
+            record, created = auth.store.create_agent_run(
+                run_id=f"RUN-{uuid.uuid4().hex[:16].upper()}",
+                task_id=payload.task.task_id,
+                task_json=payload.task.model_dump_json(),
+                provider=payload.provider,
+                idempotency_key=idempotency_key,
+                submitted_by=auth.user_id if auth.mode == "secure" else None,
+                workspace_id=auth.workspace_id if auth.mode == "secure" else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"run": _public_agent_run(record), "created": created}
+
+    @application.get("/api/agent/runs")
+    def list_agent_runs(
+        auth: Annotated[Authority, Depends(require("read"))],
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    ) -> dict[str, object]:
+        records = auth.store.list_agent_runs(limit)
+        return {
+            "items": [_public_agent_run(record) for record in records],
+            "count": len(records),
+            "allowed_providers": _allowed_agent_providers(),
+        }
+
+    @application.get("/api/agent/runs/{run_id}")
+    def get_agent_run(
+        run_id: str,
+        auth: Annotated[Authority, Depends(require("read"))],
+    ) -> dict[str, object]:
+        record = auth.store.get_agent_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="agent run not found")
+        return {"run": _public_agent_run(record)}
+
+    @application.post("/api/agent/runs/{run_id}/cancel")
+    def cancel_agent_run(
+        run_id: str,
+        auth: Annotated[Authority, Depends(require("agent.cancel"))],
+    ) -> dict[str, object]:
+        record = auth.store.request_agent_run_cancel(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="agent run not found")
+        return {"run": _public_agent_run(record)}
+
+    @application.get("/api/agent/runs/{run_id}/events")
+    def agent_run_events(
+        run_id: str,
+        auth: Annotated[Authority, Depends(require("read"))],
+    ) -> dict[str, object]:
+        if auth.store.get_agent_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="agent run not found")
+        events = [
+            {key: event[key] for key in ("kind", "attempt_count", "created_at", "code")}
+            for event in auth.store.list_agent_run_events(run_id)
+        ]
+        return {"items": events, "count": len(events)}
+
+    @application.api_route("/crm/customers", methods=["GET", "HEAD"])
+    def customers(
+        auth: Annotated[Authority, Depends(require("read"))],
+        priority: Annotated[Literal["low", "medium", "high"] | None, Query()] = None,
+        inactive_days: Annotated[int | None, Query(ge=0, le=365)] = None,
+    ) -> dict[str, object]:
+        rows = auth.store.list_customers(priority=priority, inactive_days=inactive_days)
+        return {"items": rows, "count": len(rows), "as_of": auth.store.as_of_date.isoformat()}
+
+    @application.api_route("/crm/customers/{customer_id}", methods=["GET", "HEAD"])
+    def customer(
+        customer_id: str,
+        auth: Annotated[Authority, Depends(require("read"))],
+    ) -> dict[str, object]:
+        row = auth.store.get_customer(customer_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="customer not found")
+        return {"customer": row, "tickets": auth.store.list_tickets(customer_id=customer_id)}
+
+    @application.api_route("/tickets", methods=["GET", "HEAD"])
+    def tickets(
+        auth: Annotated[Authority, Depends(require("read"))],
+        status: Annotated[Literal["open", "closed"] | None, Query()] = None,
+        customer_id: Annotated[str | None, Query(max_length=100)] = None,
+    ) -> dict[str, object]:
+        rows = auth.store.list_tickets(status=status, customer_id=customer_id)
+        return {"items": rows, "count": len(rows)}
+
+    @application.api_route("/followups", methods=["GET", "HEAD"])
+    def followups(auth: Annotated[Authority, Depends(require("read"))]) -> dict[str, object]:
+        rows = auth.store.list_followups()
+        return {"items": rows, "count": len(rows)}
+
+    @application.post("/approvals", status_code=201)
+    def create_approval(
+        payload: FollowupProposal,
+        auth: Annotated[Authority, Depends(require("proposal.create"))],
+        idempotency_key: Annotated[
+            str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
+        ],
+    ) -> dict[str, object]:
+        try:
+            approval, created = auth.store.create_approval(
+                customer_id=payload.customer_id,
+                title=payload.title,
+                reason=payload.reason,
+                idempotency_key=idempotency_key,
+                created_by=(payload.created_by or "demo-user")
+                if auth.mode == "demo"
+                else auth.user_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="customer not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"approval": approval, "created": created}
+
+    @application.api_route("/approvals", methods=["GET", "HEAD"])
+    def approvals(
+        auth: Annotated[Authority, Depends(require("read"))],
+        status: Annotated[Literal["pending", "approved", "rejected"] | None, Query()] = None,
+    ) -> dict[str, object]:
+        rows = auth.store.list_approvals(status=status)
+        return {"items": rows, "count": len(rows)}
+
+    @application.post("/approvals/{approval_id}/approve")
+    def approve(
+        approval_id: str,
+        decision: ApprovalDecision,
+        auth: Annotated[Authority, Depends(require("approval.decide"))],
+    ) -> dict[str, object]:
+        actor = (decision.approver or "demo-user") if auth.mode == "demo" else auth.user_id
+        try:
+            approval, followup, created = auth.store.approve_approval(approval_id, actor)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="approval not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        verified = auth.store.verify_followup(
+            followup["id"], approval["customer_id"], approval["title"]
+        )
+        return {
+            "approval": approval,
+            "followup": followup,
+            "created": created,
+            "verified": verified,
+            "verification_status": "verified" if verified else "failed",
+        }
+
+    @application.post("/approvals/{approval_id}/reject")
+    def reject(
+        approval_id: str,
+        decision: ApprovalDecision,
+        auth: Annotated[Authority, Depends(require("approval.decide"))],
+    ) -> dict[str, object]:
+        actor = (decision.approver or "demo-user") if auth.mode == "demo" else auth.user_id
+        try:
+            approval, changed = auth.store.reject_approval(approval_id, actor)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="approval not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"approval": approval, "changed": changed}
+
+    return application
 
 
-@app.get("/api/health")
-def api_health() -> dict[str, str]:
-    return {"status": "ok", "service": "browserops-demo-api"}
+app = create_app()

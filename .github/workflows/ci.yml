@@ -57,10 +57,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round5-evidence
+          name: browserops-round6-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
+            artifacts/security-*.png
             artifacts/opsbench/**
             !artifacts/opsbench/**/*.sqlite3*
           if-no-files-found: warn

@@ -12,6 +12,7 @@ from typing import Any
 
 from .agent_queue import AgentQueueStore
 from .data import CUSTOMERS, DATASET_AS_OF, TICKETS
+from .sqlite_setup import enable_wal
 
 
 class DemoStore(AgentQueueStore):
@@ -37,7 +38,7 @@ class DemoStore(AgentQueueStore):
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
         if self.db_path != ":memory:":
-            self._connection.execute("PRAGMA journal_mode = WAL")
+            enable_wal(self._connection)
         self._init_schema()
         self._init_agent_queue_schema()
         self._seed_if_empty()

@@ -149,6 +149,8 @@ def test_default_import_is_secure_even_when_regression_suite_uses_demo_mode(tmp_
                     "assert app.state.security_config.mode == 'secure'",
                     "with TestClient(app, base_url='https://localhost:3100') as client:",
                     "    assert client.get('/health').status_code == 200",
+                    "    page = client.get('/?mode=demo', headers={'X-Auth-Mode': 'demo'})",
+                    "    assert 'data-auth-mode=\"secure\"' in page.text",
                     "    assert client.get('/crm/customers').status_code == 401",
                     "    assert client.get('/api/agent/runs').status_code == 401",
                     "    assert client.get('/api/auth/session').status_code == 401",

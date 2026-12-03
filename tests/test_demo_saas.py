@@ -15,6 +15,7 @@ def setup_function() -> None:
 
 def test_health_and_seeded_customers() -> None:
     assert client.get("/health").json()["status"] == "ok"
+    assert 'data-auth-mode="demo"' in client.get("/").text
     response = client.get("/crm/customers", params={"priority": "high"})
     assert response.status_code == 200
     assert response.json()["count"] == 20

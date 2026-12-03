@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -302,8 +302,14 @@ def create_app(
         return authorize
 
     @application.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    def index() -> HTMLResponse:
+        # Only an explicit server-side demo configuration permits an auth-free
+        # workbench bootstrap. The static template itself defaults to secure.
+        mode = "demo" if security.mode == "demo" else "secure"
+        markup = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            markup.replace('data-auth-mode="secure"', f'data-auth-mode="{mode}"', 1)
+        )
 
     @application.get("/health")
     def health() -> dict[str, str]:

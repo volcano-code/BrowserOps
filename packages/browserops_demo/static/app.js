@@ -157,6 +157,17 @@ async function acceptSession(data) {
 
 async function bootstrapSession() {
   try {
+    // The read-only demo browser cannot visit authentication endpoints. This
+    // server-rendered opt-in avoids that request; failures never enable demo.
+    if (document.documentElement.dataset.authMode === "demo") {
+      await acceptSession({
+        mode: "demo", authenticated: true,
+        user: { id: "demo-user", username: "demo", display_name: "Demo Operator" },
+        csrf_token: null,
+        workspaces: [{ id: "demo", name: "Demo workspace", role: "admin" }]
+      });
+      return;
+    }
     const data = await api("/api/auth/session", {}, { unscoped: true });
     await acceptSession(data);
   } catch (error) {

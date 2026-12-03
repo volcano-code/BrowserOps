@@ -88,11 +88,19 @@ def screenshot_path(name: str) -> str:
     return str(directory / f"security-{name}.png")
 
 
-async def login(page: Page, workbench: SecureWorkbench, username: str = "operator") -> None:
+async def login(
+    page: Page,
+    workbench: SecureWorkbench,
+    username: str = "operator",
+    *,
+    capture_login: bool = False,
+) -> None:
     await page.goto(workbench.origin)
     await expect(page.locator("#auth-panel")).to_be_visible()
     await expect(page.locator("#workspace-shell")).to_be_hidden()
     await expect(page.locator("#login-submit")).to_be_enabled()
+    if capture_login:
+        await page.screenshot(path=screenshot_path("login"), full_page=True)
     await page.locator("#login-username").fill(username)
     await page.locator("#login-password").fill(PASSWORD)
     await page.locator("#login-submit").click()
@@ -226,7 +234,7 @@ async def test_viewer_controls_cannot_submit_cancel_propose_or_decide(
                 },
             )
             assert forbidden.status == 403
-            await page.locator('[data-view="approvals"]').click()
+            await page.locator('.nav-item[data-view="approvals"]').click()
             await expect(page.locator(".approval-card")).to_have_count(1)
             await expect(page.locator("[data-decision]")).to_have_count(0)
             await expect(page.locator('[data-view="workspace"]')).to_be_hidden()
@@ -267,7 +275,7 @@ async def test_workspace_switch_rejects_late_old_workspace_response(
                     return original(url, options);
                 };
             }""")
-            await page.locator('[data-view="customers"]').click()
+            await page.locator('.nav-item[data-view="customers"]').click()
             await page.wait_for_function("window.heldAlphaResponses.length > 0")
             await page.locator("#workspace-select").select_option("beta")
             await expect(page.locator("#customer-rows")).to_contain_text("Beta | ")
@@ -335,5 +343,70 @@ async def test_workspace_switch_clears_uncertain_submission_and_proposal_cancel_
             assert [workspace for workspace, _key in submissions] == ["alpha", "beta"]
             assert submissions[0][1] != submissions[1][1]
             await page.screenshot(path=screenshot_path("submission-switch"), full_page=True)
+        finally:
+            await browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.asyncio
+async def test_admin_changes_member_role_and_keeps_last_administrator(
+    secure_workbench: SecureWorkbench,
+) -> None:
+    workbench = secure_workbench
+    admin = workbench.identity.get_user("administrator")
+    viewer = workbench.identity.get_user("viewer")
+    assert admin is not None and viewer is not None
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            executable_path=os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE") or None
+        )
+        page = await browser.new_page(viewport={"width": 1440, "height": 1100})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            await login(page, workbench, "administrator", capture_login=True)
+            await page.locator('.nav-item[data-view="workspace"]').click()
+            viewer_role = page.locator(f'[data-member-role="{viewer["id"]}"]')
+            await expect(viewer_role).to_have_value("viewer")
+            await viewer_role.select_option("operator")
+            async with page.expect_response(
+                lambda response: (
+                    response.url.endswith(f"/api/workspace/members/{viewer['id']}")
+                    and response.request.method == "PUT"
+                )
+            ) as changed:
+                await page.locator(f'[data-member-save="{viewer["id"]}"]').click()
+            assert (await changed.value).status == 200
+            assert workbench.identity.membership(viewer["id"], "alpha") == "operator"
+            change_event = (
+                page.locator("#audit-rows tr")
+                .filter(has_text="membership.changed")
+                .filter(has_text=f"{viewer['id']}:operator")
+            )
+            await expect(change_event).to_have_count(1)
+            await expect(change_event.locator("td").nth(2)).to_have_text(admin["id"])
+            await expect(change_event.locator("td").nth(3)).to_have_text("allowed")
+            await expect(change_event.locator("td").nth(4)).to_have_text(f"{viewer['id']}:operator")
+
+            admin_role = page.locator(f'[data-member-role="{admin["id"]}"]')
+            await admin_role.select_option("viewer")
+            async with page.expect_response(
+                lambda response: (
+                    response.url.endswith(f"/api/workspace/members/{admin['id']}")
+                    and response.request.method == "PUT"
+                )
+            ) as refused:
+                await page.locator(f'[data-member-save="{admin["id"]}"]').click()
+            assert (await refused.value).status == 409
+            await expect(page.locator("#notice")).to_contain_text(
+                "cannot remove the last active workspace administrator"
+            )
+            assert workbench.identity.membership(admin["id"], "alpha") == "admin"
+            await page.locator("#refresh-button").click()
+            await expect(admin_role).to_have_value("admin")
+            await expect(viewer_role).to_have_value("operator")
+            await expect(page.locator("#workspace-role")).to_have_text("admin")
+            await page.screenshot(path=screenshot_path("admin-members"), full_page=True)
+            assert errors == []
         finally:
             await browser.close()

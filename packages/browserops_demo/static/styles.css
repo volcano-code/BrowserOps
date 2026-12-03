@@ -113,8 +113,9 @@ dialog::backdrop { background: #15243b80; backdrop-filter: blur(2px); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 @media (max-width: 1050px) { .main { padding: 27px 25px; } .metric-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 720px) {
-  .app-shell { grid-template-columns: 1fr; }
-  .sidebar { min-height: auto; padding: 13px; }
+  /* Keep the navigation's intrinsic width inside its own horizontal scroller. */
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { min-width: 0; min-height: auto; padding: 13px; }
   .brand { padding: 0 5px 13px; }
   .workspace-label, .sidebar-bottom { display: none; }
   .nav-list { display: flex; overflow-x: auto; }

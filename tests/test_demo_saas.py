@@ -1,7 +1,10 @@
 from fastapi.testclient import TestClient
 
-from browserops_demo.app import app
+from browserops_demo.app import create_app
+from browserops_demo.security import SecurityConfig
 from browserops_demo.store import DemoStore, store
+
+app = create_app(SecurityConfig(mode="demo"))
 
 client = TestClient(app)
 

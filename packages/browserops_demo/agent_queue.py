@@ -16,7 +16,7 @@ from typing import Any
 
 from browserops_agent.contracts import AgentTask
 
-_QUEUE_SCHEMA_VERSION = 2
+_QUEUE_SCHEMA_VERSION = 3
 _TERMINAL_STATUSES = frozenset({"verified", "completed_unverified", "failed", "cancelled"})
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _WORKER_ID = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
@@ -32,9 +32,9 @@ class AgentQueueStore:
     def _queue_now(self) -> float:
         """Fractional Unix timestamp; override only in deterministic tests."""
         return float(
-            self._connection.execute(
-                "SELECT (julianday('now') - 2440587.5) * 86400.0"
-            ).fetchone()[0]
+            self._connection.execute("SELECT (julianday('now') - 2440587.5) * 86400.0").fetchone()[
+                0
+            ]
         )
 
     def _create_agent_runs_table(self) -> None:
@@ -63,6 +63,8 @@ class AgentQueueStore:
                 lease_expires_at REAL,
                 cancel_requested_at REAL,
                 artifact_dir TEXT,
+                submitted_by TEXT,
+                workspace_id TEXT,
                 CHECK(status != 'running' OR (
                     worker_id IS NOT NULL AND lease_token IS NOT NULL
                     AND lease_expires_at IS NOT NULL AND last_heartbeat_at IS NOT NULL
@@ -97,7 +99,7 @@ class AgentQueueStore:
             migrated = False
             if exists is None:
                 self._create_agent_runs_table()
-            elif version < _QUEUE_SCHEMA_VERSION:
+            elif version == 1:
                 columns = {
                     row[1] for row in self._connection.execute("PRAGMA table_info(agent_runs)")
                 }
@@ -125,6 +127,16 @@ class AgentQueueStore:
                 )
                 self._connection.execute("DROP TABLE agent_runs_legacy")
                 migrated = True
+            elif version == 2:
+                columns = {
+                    row[1] for row in self._connection.execute("PRAGMA table_info(agent_runs)")
+                }
+                if "lease_token" not in columns or {"submitted_by", "workspace_id"} & columns:
+                    raise RuntimeError("agent queue schema metadata is missing or inconsistent")
+                # Imported legacy runs retain NULL provenance. A secure worker
+                # refuses those runs rather than assigning an invented owner.
+                self._connection.execute("ALTER TABLE agent_runs ADD COLUMN submitted_by TEXT")
+                self._connection.execute("ALTER TABLE agent_runs ADD COLUMN workspace_id TEXT")
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_agent_runs_status_created "
                 "ON agent_runs(status, created_at)"
@@ -217,6 +229,8 @@ class AgentQueueStore:
         idempotency_key: str,
         *,
         max_attempts: int = 3,
+        submitted_by: str | None = None,
+        workspace_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Enqueue one validated read-only task or replay its immutable submission."""
         if not isinstance(run_id, str) or not _IDENTIFIER.fullmatch(run_id):
@@ -227,6 +241,13 @@ class AgentQueueStore:
             raise ValueError("idempotency_key must contain 8 to 128 characters")
         if type(max_attempts) is not int or not 1 <= max_attempts <= 10:
             raise ValueError("max_attempts must be an integer between 1 and 10")
+        if (submitted_by is None) != (workspace_id is None):
+            raise ValueError("submission identity and workspace must be provided together")
+        for value in (submitted_by, workspace_id):
+            if value is not None and (
+                not isinstance(value, str) or not _IDENTIFIER.fullmatch(value)
+            ):
+                raise ValueError("submission identity and workspace must be safe identifiers")
         task_json = self._canonical_agent_task(task_id, task_json)
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -239,16 +260,28 @@ class AgentQueueStore:
                     self._canonical_agent_task(record["task_id"], record["task_json"]) != task_json
                     or record["provider"] != provider
                     or record["max_attempts"] != max_attempts
+                    or record["submitted_by"] != submitted_by
+                    or record["workspace_id"] != workspace_id
                 ):
                     raise ValueError("idempotency key was reused for a different task")
                 return record, False
             self._connection.execute(
                 """
                 INSERT INTO agent_runs
-                    (id, task_id, task_json, provider, status, idempotency_key, max_attempts)
-                VALUES (?, ?, ?, ?, 'queued', ?, ?)
+                    (id, task_id, task_json, provider, status, idempotency_key, max_attempts,
+                     submitted_by, workspace_id)
+                VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)
                 """,
-                (run_id, task_id, task_json, provider, idempotency_key, max_attempts),
+                (
+                    run_id,
+                    task_id,
+                    task_json,
+                    provider,
+                    idempotency_key,
+                    max_attempts,
+                    submitted_by,
+                    workspace_id,
+                ),
             )
             record = self._agent_run(run_id)
             assert record is not None
@@ -274,7 +307,8 @@ class AgentQueueStore:
                 dict(row)
                 for row in self._connection.execute(
                     "SELECT id, run_id, kind, attempt_count, created_at, code "
-                    "FROM agent_run_events WHERE run_id = ? ORDER BY id", (run_id,)
+                    "FROM agent_run_events WHERE run_id = ? ORDER BY id",
+                    (run_id,),
                 ).fetchall()
             ]
 
@@ -350,7 +384,8 @@ class AgentQueueStore:
                     self._connection.execute(
                         "UPDATE agent_runs SET status = 'failed', "
                         "error_code = 'invalid_queued_task', finished_at = CURRENT_TIMESTAMP "
-                        "WHERE id = ?", (record["id"],)
+                        "WHERE id = ?",
+                        (record["id"],),
                     )
                     self._agent_event(record, "failed", now, "invalid_queued_task")
                     continue
@@ -453,7 +488,8 @@ class AgentQueueStore:
             if record["status"] == "queued":
                 self._connection.execute(
                     "UPDATE agent_runs SET status = 'cancelled', error_code = 'cancelled', "
-                    "finished_at = CURRENT_TIMESTAMP WHERE id = ?", (run_id,)
+                    "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (run_id,),
                 )
                 self._agent_event(record, "cancelled", now, "cancelled")
             elif record["lease_expires_at"] <= now:

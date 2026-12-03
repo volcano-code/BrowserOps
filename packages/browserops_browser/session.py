@@ -58,6 +58,7 @@ class ControlledBrowserSession:
         origin_policies: Mapping[str, ReadOnlyBrowserPolicy] | None = None,
         max_text_chars: int = 64_000,
         executable_path: str | None = None,
+        origin_headers: Mapping[str, Mapping[str, str]] | None = None,
     ) -> None:
         if not allowed_origins:
             raise ValueError("at least one allowed origin is required")
@@ -75,6 +76,26 @@ class ControlledBrowserSession:
         if set(policies) != self.allowed_origins:
             raise ValueError("origin_policies must contain exactly the allowed origins")
         self.origin_policies = MappingProxyType(policies)
+        # These host-supplied capabilities are added only after the exact
+        # origin/endpoint/method guard. They never enter page JS, task/model
+        # messages, browser-wide headers, action evidence or redirect requests.
+        headers_by_origin: dict[str, Mapping[str, str]] = {}
+        for origin, headers in (origin_headers or {}).items():
+            normalized = normalize_origin(origin)
+            if normalized not in self.allowed_origins or normalized in headers_by_origin:
+                raise ValueError("credential headers require a unique allowed origin")
+            checked: dict[str, str] = {}
+            for name, value in headers.items():
+                key = name.lower()
+                if key not in {"authorization", "x-workspace-id"} or key in checked:
+                    raise ValueError("unsupported or duplicate credential header")
+                if not isinstance(value, str) or not 1 <= len(value) <= 512:
+                    raise ValueError("invalid credential header")
+                if any(ord(char) < 32 or ord(char) > 126 for char in value):
+                    raise ValueError("invalid credential header")
+                checked[key] = value
+            headers_by_origin[normalized] = MappingProxyType(checked)
+        self._origin_headers = MappingProxyType(headers_by_origin)
         self.artifact_dir = Path(artifact_dir)
         self.headless = headless
         self.executable_path = executable_path or os.environ.get("BROWSEROPS_CHROMIUM_EXECUTABLE")
@@ -123,7 +144,15 @@ class ControlledBrowserSession:
         # Fetch exactly one response and never send a redirected request.
         response = None
         try:
+            headers = dict(request.headers)
+            # Page-controlled authentication must never override the worker's
+            # identity. The clean context also receives no ambient cookies.
+            for name in list(headers):
+                if name.lower() in {"authorization", "x-workspace-id", "cookie"}:
+                    del headers[name]
+            headers.update(self._origin_headers.get(url_origin(request.url), {}))
             response = await route.fetch(
+                headers=headers,
                 max_redirects=0,
                 max_retries=0,
                 timeout=self.timeout_ms,

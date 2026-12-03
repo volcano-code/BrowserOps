@@ -27,6 +27,7 @@ class DemoSandbox:
             raise FileExistsError("demo sandbox requires a fresh database path")
         environment = os.environ.copy()
         environment["BROWSEROPS_DEMO_DB_PATH"] = str(self.database_path)
+        environment["BROWSEROPS_AUTH_MODE"] = "demo"
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(128)

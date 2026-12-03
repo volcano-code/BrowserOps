@@ -81,13 +81,22 @@ sandbox. CI outcomes must be checked against the actual code revision. See
 
 ## Phase 7 — authenticated policy and approved execution
 
-- [ ] Authentication, workspace isolation, and RBAC.
+- [x] Local password authentication, revocable sessions, Origin/CSRF checks (Round 6).
+- [x] Workspace-specific databases, queues, evidence roots, and viewer/operator/approver/admin RBAC.
+- [x] Trusted task provenance, per-attempt workspace capabilities, and worker/database binding.
+- [x] Workspace membership administration, security events, and safe legacy-data copy/import.
+- [x] Session, role, cross-workspace, capability, revocation, and real workbench acceptance tests.
+- [ ] Federated OIDC/SSO, MFA, and production account recovery.
 - [ ] Bind approvals to immutable operation payloads and relevant user authority.
 - [ ] Rootless isolated browser worker with independent network egress policy.
 - [ ] Durable write-operation ledger, unknown-outcome verification, and safe retry semantics.
       The Round 5 read-only recovery policy does not authorize retrying writes.
 - [ ] Enable a narrow approved-write agent path only after those gates are enforced.
 - [ ] PostgreSQL and migrations when shared deployment requires them.
+
+Round 6 authenticates the existing application APIs and read-only agent queue. It
+does not yet introduce an autonomous approved-write tool. See [Round 6](ROUND6.md)
+for the exact role policy and limits of host-local isolation.
 
 ## Phase 8 — broader evaluation and release
 

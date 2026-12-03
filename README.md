@@ -16,7 +16,8 @@ APIs are **not exposed to the read-only agent**.
 
 | Area | Implemented scope |
 |---|---|
-| Demo | FastAPI workspace, SQLite persistence, 100 synthetic customers and 60 linked tickets |
+| Workspace | Authenticated FastAPI workbench, a separate SQLite database per workspace, 100 synthetic customers and 60 linked tickets |
+| Identity and access | Revocable sessions, CSRF and Origin checks, viewer/operator/approver/admin roles, current membership checks |
 | Agent | Single-agent observe/decide/act loop, strict decisions, bounded context and execution |
 | Task workbench | Queued submission, automatic status refresh, cancellation, result details, lifecycle timeline |
 | Queue runtime | Local SQLite leases, fenced results, supervised attempt processes, bounded expired-attempt recovery |
@@ -108,70 +109,88 @@ schema mode is available for providers/models that support the required subset.
 HTTP is accepted only for an explicit localhost/loopback model endpoint; remote
 endpoints require HTTPS.
 
-## Run the operations workspace and Agent task queue
+## Run a secure operations workspace
 
-Start the demo API and workbench:
+The application and worker default to **secure** mode. Create local accounts and
+provision a workspace before signing in. For an explicit loopback HTTP development
+session, use this environment in the API, administration, and worker terminals:
 
 ```bash
+export BROWSEROPS_AUTH_MODE=secure
+export BROWSEROPS_DATA_DIR="$PWD/.data/browserops"
+export BROWSEROPS_PUBLIC_ORIGIN=http://127.0.0.1:3100
+export BROWSEROPS_ALLOW_INSECURE_HTTP=1
+uv run python -m browserops_demo.auth_cli user-create admin --display-name "Workspace Admin"
+uv run python -m browserops_demo.auth_cli workspace-create operations --name "Operations" --owner admin
 uv run python -m browserops_demo
 ```
 
-Open [http://127.0.0.1:3100](http://127.0.0.1:3100). The **Agent tasks** view supports
-customer lookup, customer filtering, and ticket queries. It refreshes task status,
-shows result rows and verification, and provides cancellation and an activity
-timeline. Submission creates a queued record; a separate worker executes it.
+The account command prompts privately for a new password; none is shipped in the
+repository. Open [http://127.0.0.1:3100](http://127.0.0.1:3100), sign in, and select
+Operations. The workbench supports customer/ticket views, proposals and decisions,
+read-only task submission, refreshed results, cancellation, and an activity timeline.
+The available controls follow the workspace role; every operation is checked again
+by the server.
 
-Run the API and workers from the repository directory with the same
-`BROWSEROPS_DEMO_DB_PATH`. In a second terminal, keep a worker polling:
-
-```bash
-uv run python -m browserops_agent worker --loop --worker-id worker-a
-```
-
-For one task, or a particular run returned by the UI/API:
+In a second terminal with the same environment, start a worker for that workspace:
 
 ```bash
-uv run python -m browserops_agent worker --once
-uv run python -m browserops_agent worker --once --run-id RUN-ID-HERE
+uv run python -m browserops_agent worker --workspace operations --loop --worker-id worker-a
 ```
 
-Single-run mode is the default; `--run-id` cannot be combined with `--loop`.
-Additional workers may use distinct IDs against the same local SQLite file. Each
-attempt has a lease, heartbeats, an ownership token, and a separate child process.
-Expired read-only attempts can be recovered within their persisted retry budget
-(default three attempts). A stale worker cannot overwrite the current result.
-Cancelled tasks and recorded runtime failures are not automatically retried.
-
-The worker reads `BROWSEROPS_AGENT_ORIGIN` (default `http://127.0.0.1:3100`) and
-`BROWSEROPS_AGENT_ARTIFACT_DIR` (default `artifacts/agent-runs`). Evidence is separated
-by run and attempt, for example `RUN-ID/attempt-001/`. The configured origin must
-serve the same database used by the API, worker, and independent grader.
-
-The fixture provider remains the default. Queue submission and execution with the
-compatible provider both require `BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1`, configured
-in the API and worker environments, plus the model settings described above.
-The UI enables that choice only when the API allows it. Provider calls can incur
-charges, including repeated requests after recovery.
-
-These are multiple processes sharing a **local, single-host SQLite queue**. This
-release does not provide a distributed scheduler, OS security sandbox,
-authentication, RBAC, or tenant isolation. Keep the development task and approval
-APIs within their intended trusted environment. Before upgrading from Round 4,
-stop all old workers and follow the [Round 5 migration runbook](docs/ROUND5.md#upgrade-from-round-4).
-See [Round 5](docs/ROUND5.md) for lease boundaries, cancellation behavior, supervisor
-settings, API contracts, and the distinction between fenced results and repeated
-execution.
-
-For an agent run against this already running demo:
+Single-run mode is also available:
 
 ```bash
-uv run python -m browserops_agent run --task task.json --origin http://127.0.0.1:3100 --database .data/browserops-demo.sqlite3 --output artifacts/existing-demo --provider fixture
+uv run python -m browserops_agent worker --workspace operations --once
+uv run python -m browserops_agent worker --workspace operations --once --run-id RUN-ID-HERE
 ```
 
-The `--database` path must identify the exact database served by that origin.
-Omitting it disables independent database grading and produces
-`completed_unverified` on otherwise valid completion. Supplying an unrelated
-database does not establish that the remote application was verified.
+API and workers share `BROWSEROPS_DATA_DIR`. Each workspace has its own local SQLite
+business/queue database and attempt evidence root. The worker checks the submitting
+user's current authority, obtains a short-lived read-only workspace capability, and
+verifies the served workspace/database binding before invoking the browser or model.
+Its independent grader reads that same workspace database. Worker capabilities are
+kept outside model tasks, browser JavaScript, command arguments, and artifacts.
+
+| Role | Workspace permissions |
+|---|---|
+| Viewer | Read business data, tasks, and events |
+| Operator | Viewer access plus submit/cancel tasks and create proposals |
+| Approver | Viewer access plus approve/reject proposals |
+| Admin | All listed actions plus membership management and security-event inspection |
+
+For an HTTPS deployment environment, use the exact external HTTPS origin and remove
+the insecure HTTP opt-in. TLS termination is configured separately. Remote HTTP is
+not accepted. The default public origin is `https://localhost:3100`; the default
+worker origin follows it. An explicit `BROWSEROPS_AGENT_ORIGIN` must pass the same
+transport validation and the database-binding handshake.
+
+The fixture provider remains the default. Compatible queue tasks require
+`BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1` in both API and worker environments and the
+model settings above. Calls may incur charges, including repeated requests after
+lease recovery. This runtime still uses multiple processes on one host; it is not a
+distributed scheduler or an OS/network security sandbox.
+
+See [Round 6](docs/ROUND6.md) for secure provisioning, sessions, role boundaries,
+revocation behavior, account administration, and a non-destructive Round 5 data import.
+Stop old workers before upgrading. Imported tasks without a trustworthy submitting
+identity must be resubmitted; business records are preserved.
+[Round 5](docs/ROUND5.md) describes leases, fencing, cancellation, process supervision,
+and why recovered execution can repeat reads or provider charges.
+
+### Explicit synthetic demo compatibility
+
+`browserops_agent demo` and `eval` own isolated synthetic servers and explicitly
+select anonymous demo mode. For a manually started historical workbench, set
+`BROWSEROPS_AUTH_MODE=demo` in both API and worker terminals and keep it on loopback.
+It uses `BROWSEROPS_DEMO_DB_PATH` and a worker without `--workspace`. Failed secure
+authentication never falls back to this mode.
+
+The direct `browserops_agent run --origin ... --database ...` command remains a
+trusted-host demo/debugging interface without a secure session credential option.
+Use the workspace queue for authenticated runs. With a direct run, the supplied
+`--database` must match the served demo; omitting it produces
+`completed_unverified` on otherwise valid completion.
 
 ## Validation and cloud development
 
@@ -195,6 +214,7 @@ untrusted websites or production credentials are introduced.
 
 ## Project references
 
+- [Round 6 identity, roles, and workspace isolation](docs/ROUND6.md)
 - [Round 5 durable task execution and upgrade guide](docs/ROUND5.md)
 - [Round 4 task workbench](docs/ROUND4.md)
 - [Round 3 agent and evaluation guide](docs/ROUND3.md)

@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import browserops_demo.app as app_module
+from browserops_demo.security import SecurityConfig
 from browserops_demo.store import DemoStore
 
 
@@ -21,7 +22,7 @@ def queue_api(
     queue = DemoStore(tmp_path / "api.sqlite3")
     monkeypatch.setattr(app_module, "store", queue)
     monkeypatch.delenv("BROWSEROPS_AGENT_ALLOW_COMPATIBLE", raising=False)
-    with TestClient(app_module.app) as client:
+    with TestClient(app_module.create_app(SecurityConfig(mode="demo"))) as client:
         yield client, queue
     queue.close()
 

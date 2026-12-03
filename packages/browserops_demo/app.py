@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from pathlib import Path
 from typing import Annotated, Literal
@@ -10,7 +11,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from browserops_agent.contracts import AgentTask
 
@@ -41,6 +42,8 @@ class ApprovalDecision(BaseModel):
 
 
 class AgentRunSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     task: AgentTask
     provider: Literal["fixture", "compatible"] = "fixture"
 
@@ -58,7 +61,19 @@ def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
         "finished_at": record["finished_at"],
         "result": json.loads(str(result)) if result else None,
         "error_code": record["error_code"],
+        "attempt_count": record["attempt_count"],
+        "max_attempts": record["max_attempts"],
+        "last_heartbeat_at": record["last_heartbeat_at"],
+        "lease_expires_at": record["lease_expires_at"],
+        "cancel_requested_at": record["cancel_requested_at"],
     }
+
+
+def _allowed_agent_providers() -> list[str]:
+    providers = ["fixture"]
+    if os.getenv("BROWSEROPS_AGENT_ALLOW_COMPATIBLE") == "1":
+        providers.append("compatible")
+    return providers
 
 
 @app.get("/", include_in_schema=False)
@@ -97,6 +112,8 @@ def enqueue_agent_run(
         str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
     ],
 ) -> dict[str, object]:
+    if payload.provider not in _allowed_agent_providers():
+        raise HTTPException(status_code=403, detail="compatible provider is not enabled")
     task_json = payload.task.model_dump_json()
     run_id = f"RUN-{uuid.uuid4().hex[:16].upper()}"
     try:
@@ -117,7 +134,11 @@ def list_agent_runs(
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> dict[str, object]:
     records = store.list_agent_runs(limit)
-    return {"items": [_public_agent_run(record) for record in records], "count": len(records)}
+    return {
+        "items": [_public_agent_run(record) for record in records],
+        "count": len(records),
+        "allowed_providers": _allowed_agent_providers(),
+    }
 
 
 @app.get("/api/agent/runs/{run_id}")
@@ -126,6 +147,27 @@ def get_agent_run(run_id: str) -> dict[str, object]:
     if record is None:
         raise HTTPException(status_code=404, detail="agent run not found")
     return {"run": _public_agent_run(record)}
+
+
+@app.post("/api/agent/runs/{run_id}/cancel")
+def cancel_agent_run(run_id: str) -> dict[str, object]:
+    record = store.request_agent_run_cancel(run_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="agent run not found")
+    return {"run": _public_agent_run(record)}
+
+
+@app.get("/api/agent/runs/{run_id}/events")
+def agent_run_events(run_id: str) -> dict[str, object]:
+    if store.get_agent_run(run_id) is None:
+        raise HTTPException(status_code=404, detail="agent run not found")
+    # Only stable lifecycle metadata crosses the API boundary. Ownership tokens,
+    # filesystem paths, and provider credentials are never part of this response.
+    events = [
+        {key: event[key] for key in ("kind", "attempt_count", "created_at", "code")}
+        for event in store.list_agent_run_events(run_id)
+    ]
+    return {"items": events, "count": len(events)}
 
 
 @app.get("/crm/customers")

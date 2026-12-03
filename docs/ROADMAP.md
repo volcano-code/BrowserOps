@@ -58,19 +58,38 @@ general website autonomy.
 - [x] Workbench UI for typed read-only task submission and run history.
 - [x] Separate single-run worker using the guarded browser and independent grader.
 - [x] Cloud tests for queue idempotency, state transitions, and real Chromium worker execution.
-- [ ] Durable multi-worker leases, heartbeat, cancellation, and stale-run recovery.
-- [ ] Authentication/RBAC and workspace isolation before exposing the task API outside the demo.
+- [x] Durable leases, heartbeat, cancellation, and stale-run recovery added in Round 5 below.
 
-## Phase 6 — authenticated policy and approved execution
+## Phase 6 — durable read-only runtime (Round 5)
+
+- [x] Atomic cross-connection idempotent submission and exclusive task claims.
+- [x] Database-clock leases, fresh attempt tokens, heartbeat, and stale-result fencing.
+- [x] Persistent attempt budgets and bounded recovery of expired supported read-only tasks.
+- [x] Queued/running cancellation, terminal-result precedence, and lifecycle events.
+- [x] Supervised attempt subprocesses, loop-mode workers, deadlines, and signal-driven shutdown.
+- [x] Separate attempt evidence directories and persisted current-attempt path binding.
+- [x] Transactional queue schema migration with conservative handling of old running tasks.
+- [x] Workbench automatic refresh, cancellation, result details, and activity timeline.
+- [x] Explicit compatible-provider enablement checked by both queue API and worker.
+- [x] Concurrency, recovery, migration, cancellation, worker, and workbench acceptance tests.
+
+This is a local SQLite queue shared by multiple processes on one host. Recovery
+can repeat read operations and provider requests; it does not guarantee exactly-once
+execution or billing. A supervised child process is not a production security
+sandbox. CI outcomes must be checked against the actual code revision. See
+[Round 5](ROUND5.md).
+
+## Phase 7 — authenticated policy and approved execution
 
 - [ ] Authentication, workspace isolation, and RBAC.
 - [ ] Bind approvals to immutable operation payloads and relevant user authority.
 - [ ] Rootless isolated browser worker with independent network egress policy.
-- [ ] Durable operation ledger, unknown-outcome verification, and safe retry semantics.
+- [ ] Durable write-operation ledger, unknown-outcome verification, and safe retry semantics.
+      The Round 5 read-only recovery policy does not authorize retrying writes.
 - [ ] Enable a narrow approved-write agent path only after those gates are enforced.
 - [ ] PostgreSQL and migrations when shared deployment requires them.
 
-## Phase 7 — broader evaluation and release
+## Phase 8 — broader evaluation and release
 
 - [ ] Expand high-quality business tasks and version their acceptance contracts.
 - [ ] Preserve a truly unseen suite for live-model comparison; public fixture splits

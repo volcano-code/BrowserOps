@@ -206,7 +206,7 @@ The isolation acceptance includes:
 | Reviewed read | Real network-isolated Chromium receives host-brokered content and a screenshot |
 | Credential boundary | Upstream receives the fixed capability; page, cookies and evidence do not |
 | Route bypass | An additional browser context has no HTTP/WebSocket hooks; direct navigation, fetch and WebSocket to a live host canary fail |
-| Positive controls | An unisolated Chromium control reaches the same canaries, ruling out a broken server or browser-origin restriction |
+| Positive controls | Both probe contexts receive local-network permission for the exact test origin; unisolated Chromium reaches the same canaries, ruling out a broken server or browser permission rejection |
 | Files and environment | Host canary files, source repository, host PID root and secret environment are absent; runtime mounts remain read-only |
 | Pipe and lifecycle | CDP descriptors remain usable; unrelated descriptors close; killing the actual bubblewrap parent reaps the namespace descendants |
 | Secure queued run | Authenticated task completes through isolated Chromium, independently matches host DB records, leaves business state unchanged, and has a valid journal |

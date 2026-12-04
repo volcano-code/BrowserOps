@@ -26,8 +26,9 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import HTMLResponse
-from playwright.async_api import Browser, Page, Route, async_playwright
+from playwright.async_api import Browser, ConsoleMessage, Page, Route, async_playwright
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import WebSocket as PlaywrightWebSocket
 
 from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.trace import verify_journal
@@ -149,7 +150,12 @@ def canary() -> Iterator[Canary]:
 
 async def _seed_probe_origin(page: Page, origin: str) -> None:
     # Give both controls the same local origin without accessing the host. This
-    # avoids treating a browser's opaque-origin/PNA rejection as kernel evidence.
+    # avoids treating a browser's opaque-origin rejection as kernel evidence.
+    # Chromium also gates loopback WebSockets on Local Network Access permission;
+    # a fulfilled document has no real network response to establish its address
+    # space. Grant that browser permission to this exact canary origin in BOTH
+    # contexts so the negative case must withstand an otherwise permitted request.
+    await page.context.grant_permissions(["local-network-access"], origin=origin)
     # The sole bootstrap route is removed before any adversarial request runs;
     # no WebSocket route is installed in these independent contexts at all.
     url = origin + "/probe-document"
@@ -163,6 +169,26 @@ async def _seed_probe_origin(page: Page, origin: str) -> None:
     await page.route(url, bootstrap)
     await page.goto(url)
     await page.unroute(url, bootstrap)
+
+
+def _probe_diagnostics(page: Page) -> list[dict[str, str]]:
+    """Collect bounded failure context; successful probes produce no log noise."""
+    diagnostics: list[dict[str, str]] = []
+
+    def record(kind: str, message: str) -> None:
+        if len(diagnostics) < 20:
+            diagnostics.append({"kind": kind, "message": message[:1000]})
+
+    def on_console(message: ConsoleMessage) -> None:
+        if message.type == "error":
+            record("console", message.text)
+
+    def on_websocket(connection: PlaywrightWebSocket) -> None:
+        connection.on("socketerror", lambda message: record("websocket", message))
+
+    page.on("console", on_console)
+    page.on("websocket", on_websocket)
+    return diagnostics
 
 
 async def _raw_probe(page: Page, origin: str, channel: str) -> str:
@@ -281,8 +307,15 @@ async def test_kernel_blocks_direct_network_after_all_application_routes_are_byp
         control = await playwright.chromium.launch(executable_path=isolation_executable)
         try:
             page = await control.new_page()
+            diagnostics = _probe_diagnostics(page)
             await _seed_probe_origin(page, canary.origin)
-            assert await _raw_probe(page, canary.origin, channel) == "connected"
+            result = await _raw_probe(page, canary.origin, channel)
+            assert result == "connected", {
+                "channel": channel,
+                "result": result,
+                "canary_requests": list(canary.requests),
+                "browser_diagnostics": list(diagnostics),
+            }
         finally:
             await control.close()
     expected = {
@@ -302,13 +335,21 @@ async def test_kernel_blocks_direct_network_after_all_application_routes_are_byp
         raw_context = await browser.new_context()
         try:
             page = await raw_context.new_page()
+            diagnostics = _probe_diagnostics(page)
             await _seed_probe_origin(page, canary.origin)
-            assert await _raw_probe(page, canary.origin, channel) == "blocked"
+            result = await _raw_probe(page, canary.origin, channel)
+            assert result == "blocked", {
+                "channel": channel,
+                "result": result,
+                "canary_requests": list(canary.requests),
+                "browser_diagnostics": list(diagnostics),
+            }
             assert canary.requests == []
             # No guard ran: these are kernel rejections, not application denials.
             assert session.blocked_requests == []
             _save_fact(f"direct-{channel}", {
                 "channel": channel,
+                "browser_local_network_permission": "granted_for_exact_canary_origin",
                 "unisolated_browser_control": "connected",
                 "isolated_browser": "blocked",
                 "host_canary_requests": 0,

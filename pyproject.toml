@@ -34,7 +34,10 @@ packages = ["packages/browserops_core", "packages/browserops_demo", "packages/br
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers"
-markers = ["browser: requires an installed Chromium browser"]
+markers = [
+    "browser: requires an installed Chromium browser",
+    "isolation: requires Linux rootless user/network/mount/PID namespaces and bubblewrap",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

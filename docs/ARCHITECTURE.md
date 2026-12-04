@@ -15,7 +15,7 @@ the agent has no tools for them.
 | Application | Session-authenticated workbench, workspace-specific SQLite CRM/ticket data, task controls and result timeline | External connectors, federated SSO/MFA |
 | Task contract | Natural-language instruction plus validated lookup/filter goal | Broader intent extraction with explicit acceptance contracts |
 | Planning | One structured model decision per loop iteration; deterministic fixture provider or explicit compatible endpoint | Live model quality, robustness, and cost evaluation |
-| Browser execution | Guarded Playwright reads, fresh BrowserContext, fixed tool routing | Isolated worker and network egress enforcement |
+| Browser execution | Rootless Chromium namespaces for secure workers, host read broker, guarded Playwright tools | Deployment resource quotas, broader sandbox threat validation |
 | Approval | Immutable customer snapshot and payload, revocable authority, separate human-approved execution, atomic local receipt and readback | Approved agent write tools after isolation gates; remote connector reconciliation |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
 | Evidence | Per-attempt hash journals, summaries, browser evidence, screenshots, transactional queue events | Durable object storage, signatures, retention, access controls |
@@ -92,9 +92,9 @@ flowchart TD
 The parent process renews leases independently of model and browser execution in
 the child. It monitors cancellation, shutdown, and the attempt deadline. On Linux,
 each child starts a new process session; shutdown allows cooperative cleanup before
-forcibly stopping the attempt's process group. This improves lifecycle control but
-does not remove host permissions, enforce network egress, or create a rootless
-sandbox. A child watches for supervisor loss and cancels its own task; if cleanup
+forcibly stopping the attempt's process group. The Python/Node attempt remains
+trusted; Round 8 separately isolates its Chromium subtree and binds that subtree's
+lifetime to its parent. A child watches for supervisor loss and cancels its own task; if cleanup
 exceeds its grace period it stops its own POSIX process group. A suspended machine
 or blocked event loop still needs independent deployment-level lifetime controls.
 
@@ -146,10 +146,11 @@ flowchart TD
 
 The worker capability is separate from task/model content, restricted to reviewed
 reads, bound to one workspace and current submitter authority, and revoked after an
-attempt. The browser adds it after request-policy validation with redirects disabled.
+attempt. The trusted host broker adds it after independent request-policy validation
+with redirects disabled; Chromium never receives the credential header.
 The supervisor rechecks submitter authority at heartbeats and before accepting a
-result. A host administrator remains trusted; this does not isolate processes from
-the filesystem or network. See [Round 6](ROUND6.md) for cookies, lifetimes, role
+result. A host administrator and the agent/driver processes remain trusted. Round 8
+isolates Chromium's filesystem and network separately. See [Round 6](ROUND6.md) for cookies, lifetimes, role
 permissions, revocation timing, administration, and migration.
 
 ## Approved local operations (Round 7)
@@ -282,3 +283,31 @@ independent host/network isolation, approved agent writes and external recovery 
 external connectors, and production deployment remain separate milestones. The current durable queue
 covers only supported read-only tasks on one host. Optional frameworks are considered only when
 these workloads and measurements establish a need.
+
+## Chromium kernel boundary and independent egress (Round 8)
+
+Secure queue attempts always construct `ControlledBrowserSession` with the
+bubblewrap profile. Preparation probes real kernel namespace/privilege invariants
+and rejects protected workspace, control, evidence or working paths that overlap
+read-only runtime mounts. Chromium receives no host credential environment or
+unrelated inherited descriptors. Private CDP pipes connect it to the trusted driver.
+The Python runtime and database grader continue on the host.
+
+The browser has a private network namespace with no host bridge. The session's
+route callback sends URL/method only to `ReadOnlyEgressBroker`, which independently
+checks both original and serialized targets, injects fixed per-origin credentials,
+and enforces response, concurrency and total-time limits. It cannot follow
+redirects, retain cookies or use ambient proxy/authentication settings. The driver
+fulfills the bounded response over CDP. A denied/failed request has no direct
+network fallback.
+
+Kernel acceptance creates contexts with no application route hooks and checks
+network/file denial against working, unisolated Chromium controls. Separate probes
+check namespaces, environment, inherited descriptors and parent-death cleanup.
+Authenticated queue acceptance still verifies the returned records against the
+actual host workspace database. The CI gate treats unavailable isolation as failure.
+
+Read [Round 8](ROUND8.md) for the exact mount profile, protected-path rules,
+per-process/UID resource limits, host prerequisites, evidence contracts and remaining
+CDP/kernel/deployment risks. Direct synthetic demos remain explicitly unisolated;
+the authenticated queue has no opt-out.

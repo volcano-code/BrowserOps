@@ -584,7 +584,11 @@ async def test_capability_reaches_browser_guard_but_never_model_task_or_artifact
             return await FixtureGateway().complete(request)
 
     class BrowserFixture:
-        def __init__(self, allowed_origins, artifact_dir, *, origin_headers):
+        def __init__(
+            self, allowed_origins, artifact_dir, *, origin_headers, isolation, protected_paths
+        ):
+            assert isolation == "bubblewrap"
+            assert str(context.database_path) in protected_paths
             self.allowed_origins = allowed_origins
             self.artifact_dir = Path(artifact_dir)
             self.blocked_requests: list[dict[str, str]] = []

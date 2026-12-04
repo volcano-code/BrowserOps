@@ -159,6 +159,10 @@ def create_app(
         raise ValueError("application and registry security configurations must match")
     if registry is not None and identity is not None and identity is not registry.identity:
         raise ValueError("application and registry must share the same identity store")
+    if security.mode == "demo":
+        # Explicit demo startup owns its database. Health readiness must include
+        # schema and fixture initialization for independent pre-request grading.
+        _demo_store()
     identities = (
         identity
         if identity is not None

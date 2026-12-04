@@ -29,10 +29,11 @@ configuration or output-creation errors. The benchmark has no model-provider
 option. It removes inherited model credentials/configuration from worker
 environments and uses the deterministic fixture planner only.
 
-Defaults are 12 measured tasks at each of 1, 2 and 4 workers, one warmup task per
-worker in each level, one cancellation probe, and one supervisor-crash probe.
+Defaults are 12 measured tasks at each of 1, 2 and 4 workers, a warmup batch sized
+at one task per configured worker, one cancellation probe, and one supervisor-crash probe.
 This is 36 measured tasks, 7 warmup tasks, and 2 fault tasks (the crash task has two
-attempts). Configurable limits are:
+attempts). Workers compete for warmup tasks; individual assignments are not pinned
+and this does not guarantee every worker completes a warmup. Configurable limits are:
 
 | Option | Default | Accepted range |
 |---|---:|---|

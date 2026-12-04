@@ -16,6 +16,8 @@ import pytest
 
 from browserops_agent.benchmarks.workspace import BenchmarkWorkspace, RequestGate
 from browserops_agent.contracts import AgentTask
+from browserops_agent.demo import DemoSandbox
+from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.worker import WorkerSettings
 
 
@@ -64,6 +66,25 @@ def test_factory_imports_and_private_workspace_never_open_ambient_databases(
     assert result.returncode == 0, result.stdout + result.stderr
     assert not ambient_database.parent.exists()
     assert not ambient_data.exists()
+
+
+def test_fresh_demo_sandbox_health_readiness_includes_a_seeded_grader_database(
+    tmp_path: Path,
+) -> None:
+    # DemoSandbox starts a new interpreter and waits only for /health. The grader
+    # must be able to capture all business tables before any API business read.
+    with DemoSandbox(tmp_path / "fresh-demo") as demo:
+        grader = DemoReadOnlyGrader(demo.database_path)
+        baseline = grader.capture()
+        customers = baseline.rows("customers")
+        expected = next(row for row in customers if row["id"] == "CUST-0005")
+        assert baseline.rows("tickets")
+        assert baseline.rows("approvals") == baseline.rows("followups") == []
+        with httpx.Client(base_url=demo.origin, trust_env=False, timeout=2) as client:
+            response = client.get("/crm/customers/CUST-0005")
+        assert response.status_code == 200
+        assert response.json()["customer"] == expected
+        assert grader.capture().sha256 == baseline.sha256
 
 
 def _task() -> AgentTask:

@@ -174,7 +174,7 @@
         </section>
 
         <section id="view-approvals" class="view">
-          <div class="section-heading"><div><h2>Approval queue</h2><p>Review each proposed write before it changes CRM data.</p></div></div>
+          <div class="section-heading"><div><h2>Approval queue</h2><p>Review exact proposals, approve them, and confirm authorized execution.</p></div></div>
           <div id="approval-list" class="approval-list"><div class="empty">Loading approvals…</div></div>
         </section>
 
@@ -197,7 +197,7 @@
     <dialog id="proposal-dialog">
       <form id="proposal-form">
         <div class="dialog-header"><div><div class="eyebrow">PROPOSED BUSINESS ACTION</div><h2>Create follow-up proposal</h2></div><button class="icon-button" type="button" data-close-proposal aria-label="Close">×</button></div>
-        <p class="dialog-intro">This creates an approval request only. No CRM record changes until an authorized operator approves it.</p>
+        <p class="dialog-intro" id="proposal-intro">Submit an exact follow-up for review. Approval and execution are separate; an authorized operator must execute the approved request.</p>
         <input type="hidden" id="proposal-customer-id" />
         <label>Customer <input id="proposal-customer-name" readonly /></label>
         <label>Follow-up title <input id="proposal-title" required minlength="3" maxlength="160" value="Schedule customer follow-up" /></label>

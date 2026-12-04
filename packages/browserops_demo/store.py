@@ -12,10 +12,11 @@ from typing import Any
 
 from .agent_queue import AgentQueueStore
 from .data import CUSTOMERS, DATASET_AS_OF, TICKETS
+from .operations import ApprovedOperationStore, OperationError
 from .sqlite_setup import enable_wal
 
 
-class DemoStore(AgentQueueStore):
+class DemoStore(AgentQueueStore, ApprovedOperationStore):
     """A small persistent store for the demo SaaS and provider-free CI tests.
 
     SQLite is deliberately used for the first vertical slice. A shared production
@@ -28,19 +29,16 @@ class DemoStore(AgentQueueStore):
         )
         self.db_path = str(configured_path)
         if self.db_path != ":memory:":
-            Path(self.db_path).expanduser().resolve().parent.mkdir(
-                parents=True, exist_ok=True
-            )
+            Path(self.db_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
-        self._connection = sqlite3.connect(
-            self.db_path, check_same_thread=False, timeout=10
-        )
+        self._connection = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
         if self.db_path != ":memory:":
             enable_wal(self._connection)
         self._init_schema()
         self._init_agent_queue_schema()
+        self._init_approved_operation_schema()
         self._seed_if_empty()
 
     @property
@@ -103,9 +101,7 @@ class DemoStore(AgentQueueStore):
     def _seed_if_empty(self) -> None:
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            count = self._connection.execute(
-                "SELECT COUNT(*) FROM customers"
-            ).fetchone()[0]
+            count = self._connection.execute("SELECT COUNT(*) FROM customers").fetchone()[0]
             if count:
                 return
             self._seed()
@@ -131,6 +127,9 @@ class DemoStore(AgentQueueStore):
     def reset(self) -> None:
         """Reset deterministic demo data. This is a store operation, not a public API."""
         with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            self._connection.execute("DELETE FROM operation_events")
+            self._connection.execute("DELETE FROM approval_operations")
             self._connection.execute("DELETE FROM followups")
             self._connection.execute("DELETE FROM approvals")
             self._connection.execute("DELETE FROM tickets")
@@ -198,6 +197,7 @@ class DemoStore(AgentQueueStore):
         created_by: str = "demo-user",
     ) -> tuple[dict[str, Any], bool]:
         with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
             customer = self._connection.execute(
                 "SELECT id FROM customers WHERE id = ?", (customer_id,)
             ).fetchone()
@@ -213,10 +213,11 @@ class DemoStore(AgentQueueStore):
                     record["customer_id"] != customer_id
                     or record["title"] != title
                     or record["reason"] != reason
+                    or record["created_by"] != created_by
                 ):
-                    raise ValueError(
-                        "idempotency key was already used for a different proposal"
-                    )
+                    raise ValueError("idempotency key was already used for a different proposal")
+                if self.get_operation_for_approval(record["id"]) is not None:
+                    raise OperationError("bound_operation_requires_secure_protocol")
                 return record, False
             approval_id = f"APR-{uuid.uuid4().hex[:12].upper()}"
             self._connection.execute(
@@ -247,9 +248,7 @@ class DemoStore(AgentQueueStore):
             ).fetchone()
             return self._as_dict(row)
 
-    def list_approvals(
-        self, status: str | None = None
-    ) -> list[dict[str, Any]]:
+    def list_approvals(self, status: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
             if status:
                 rows = self._connection.execute(
@@ -266,11 +265,14 @@ class DemoStore(AgentQueueStore):
         self, approval_id: str, approver: str
     ) -> tuple[dict[str, Any], dict[str, Any], bool]:
         with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
             row = self._connection.execute(
                 "SELECT * FROM approvals WHERE id = ?", (approval_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(approval_id)
+            if self.get_operation_for_approval(approval_id) is not None:
+                raise OperationError("bound_operation_requires_secure_protocol")
             approval = dict(row)
             if approval["status"] == "rejected":
                 raise ValueError("a rejected proposal cannot be approved")
@@ -317,15 +319,16 @@ class DemoStore(AgentQueueStore):
             assert updated is not None and followup is not None
             return dict(updated), dict(followup), True
 
-    def reject_approval(
-        self, approval_id: str, approver: str
-    ) -> tuple[dict[str, Any], bool]:
+    def reject_approval(self, approval_id: str, approver: str) -> tuple[dict[str, Any], bool]:
         with self._lock, self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
             row = self._connection.execute(
                 "SELECT * FROM approvals WHERE id = ?", (approval_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(approval_id)
+            if self.get_operation_for_approval(approval_id) is not None:
+                raise OperationError("bound_operation_requires_secure_protocol")
             approval = dict(row)
             if approval["status"] == "approved":
                 raise ValueError("an approved proposal cannot be rejected")
@@ -352,9 +355,7 @@ class DemoStore(AgentQueueStore):
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def verify_followup(
-        self, followup_id: str, customer_id: str, title: str
-    ) -> bool:
+    def verify_followup(self, followup_id: str, customer_id: str, title: str) -> bool:
         """Independent postcondition read against persisted business state."""
         with self._lock:
             row = self._connection.execute(

@@ -5,7 +5,7 @@
 BrowserOps targets a CRM and support workflow: inspect customer context, prepare a
 follow-up proposal, obtain approval, execute the authorized operation, verify the
 saved result, and retain evidence. The current agent implements only the **read-only
-portion**. Demo users can exercise the application's separate approval/write APIs;
+portion**. Authenticated users can exercise the application's separate approval/write APIs;
 the agent has no tools for them.
 
 ## Current implementation and remaining work
@@ -16,10 +16,10 @@ the agent has no tools for them.
 | Task contract | Natural-language instruction plus validated lookup/filter goal | Broader intent extraction with explicit acceptance contracts |
 | Planning | One structured model decision per loop iteration; deterministic fixture provider or explicit compatible endpoint | Live model quality, robustness, and cost evaluation |
 | Browser execution | Guarded Playwright reads, fresh BrowserContext, fixed tool routing | Isolated worker and network egress enforcement |
-| Approval | Authenticated role-scoped proposal/decision APIs, idempotency, and follow-up verification | Immutable approval payload/authority binding for agent writes |
+| Approval | Immutable customer snapshot and payload, revocable authority, separate human-approved execution, atomic local receipt and readback | Approved agent write tools after isolation gates; remote connector reconciliation |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
 | Evidence | Per-attempt hash journals, summaries, browser evidence, screenshots, transactional queue events | Durable object storage, signatures, retention, access controls |
-| Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, write-outcome reconciliation, deployment process isolation |
+| Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, remote write-outcome reconciliation, deployment process isolation |
 | Evaluation | Executable read-only suite and adversarial integration tests | Independent live-model comparisons and broader unseen tasks |
 
 ## Round 3 execution boundary
@@ -152,6 +152,47 @@ result. A host administrator remains trusted; this does not isolate processes fr
 the filesystem or network. See [Round 6](ROUND6.md) for cookies, lifetimes, role
 permissions, revocation timing, administration, and migration.
 
+## Approved local operations (Round 7)
+
+`ApprovedOperationService` receives an already resolved trusted workspace context.
+It holds an identity `BEGIN IMMEDIATE` transaction while entering a workspace write
+transaction, always in identity → workspace order. It never resolves a registry
+context while holding the identity lock. Final request validation runs immediately
+after the workspace lock is acquired, including replay and verification paths.
+These short local transactions contain no browser, provider, or external HTTP calls.
+
+The service compares immutable user and membership authority versions at positive
+approval and first execution. Membership version tombstones survive removal, so
+regranting access cannot revive an earlier approval. Account disablement or password
+reset also invalidates old authority. The control transaction serializes these
+checks against authority changes; it is not a distributed transaction across files.
+
+`ApprovedOperationStore` owns `approval_operations` and `operation_events` in the
+workspace database. A canonical payload binds the operation, workspace database
+instance, creator and authority, complete customer snapshot, follow-up content,
+idempotency key, and expiry. SQL triggers prevent changes to bound payload fields,
+approval attribution, committed receipts, and invalid state transitions.
+
+Approval moves an operation from `pending_approval` to `ready` without inserting
+business data. Explicit execution rechecks the digest, live snapshot, authority,
+and expiry, then commits the follow-up, approval reference, operation receipt, and
+event in one workspace transaction. The original operation ID is the stable write
+identity. A committed replay cannot enter the insert path again.
+
+Verification opens a fresh read-only connection to the same persistent database
+and compares the saved row to both the immutable receipt and approved content.
+The verification state/event is persisted separately from the business commit.
+Readback failure leaves the committed receipt available; a later verify only checks
+existing data. An unavailable readback is not successful verification, and a result
+mismatch never silently overwrites or recreates a follow-up. The UI recovers a lost
+acknowledgement by querying the original operation ID.
+
+The browser tool registry and worker capabilities remain read-only. Hashes and SQL
+triggers protect the application protocol, not against an administrator who can
+replace code or databases. External APIs require separate idempotency, verification,
+and unknown-outcome contracts. See [Round 7](ROUND7.md) for the state/API contract,
+role matrix, migrations, and failure cases.
+
 ## Model transport
 
 The fixture provider chooses an action from the typed goal, requests a screenshot,
@@ -237,7 +278,7 @@ the default validation path.
 
 FastAPI, Pydantic, SQLite, Playwright, and the bounded single-agent runtime implement
 the current slice. Browser Use 1.0.4 remains a comparison adapter. Federated production identity,
-independent host/network isolation, approved agent writes and their recovery rules,
+independent host/network isolation, approved agent writes and external recovery rules,
 external connectors, and production deployment remain separate milestones. The current durable queue
 covers only supported read-only tasks on one host. Optional frameworks are considered only when
 these workloads and measurements establish a need.

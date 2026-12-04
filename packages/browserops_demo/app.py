@@ -4,7 +4,7 @@ import hmac
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,10 +16,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browserops_agent.contracts import AgentTask
 
-from .identity import AuthenticationError, IdentityStore, RateLimitError, SessionGrant
+from .identity import (
+    AuthenticationError,
+    AuthorizationError,
+    IdentityStore,
+    RateLimitError,
+    SessionGrant,
+)
+from .operation_service import ApprovedOperationService
+from .operations import OperationError
 from .security import SESSION_TTL_SECONDS, SecurityConfig, allows
 from .store import DemoStore, store
-from .workspaces import WorkspaceRegistry
+from .workspaces import WorkspaceContext, WorkspaceRegistry
 
 STATIC_DIR = Path(__file__).parent / "static"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -39,6 +47,13 @@ class ApprovalDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     approver: str | None = Field(default=None, min_length=1, max_length=80)
+    payload_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class OperationConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    payload_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class AgentRunSubmission(BaseModel):
@@ -70,6 +85,8 @@ class Authority:
     store: DemoStore
     data_binding: str
     mode: str
+    session_token: str | None = field(default=None, repr=False)
+    context: WorkspaceContext | None = field(default=None, repr=False)
 
 
 def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
@@ -93,6 +110,25 @@ def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
         "submitted_by": record.get("submitted_by"),
         "workspace_id": record.get("workspace_id"),
     }
+
+
+def _public_operation(record: dict) -> dict:
+    # Keep the canonical reviewed payload intact so its digest can be checked.
+    # The other authority snapshots are host-internal implementation details.
+    return {
+        key: value
+        for key, value in record.items()
+        if key not in {"proposer_stamp", "approver_stamp", "executor_stamp"}
+    }
+
+
+def _public_approval(record: dict) -> dict:
+    operation = record.get("operation")
+    return {**record, "operation": _public_operation(operation) if operation else None}
+
+
+def _public_execution(record: dict) -> dict:
+    return {**record, "operation": _public_operation(record["operation"])}
 
 
 def _allowed_agent_providers() -> list[str]:
@@ -174,6 +210,18 @@ def create_app(
     async def invalid_request(_request: Request, _exception: RequestValidationError):
         # Validation responses never echo passwords or submitted task content.
         return JSONResponse(status_code=422, content={"detail": "invalid request data"})
+
+    @application.exception_handler(OperationError)
+    async def invalid_operation(_request: Request, exception: OperationError):
+        return JSONResponse(
+            status_code=exception.status_code, content={"detail": exception.code}
+        )
+
+    @application.exception_handler(AuthorizationError)
+    async def operation_authority_revoked(_request: Request, exception: AuthorizationError):
+        return JSONResponse(
+            status_code=exception.status_code, content={"detail": exception.code}
+        )
 
     def exact_origin(request: Request) -> None:
         if request.headers.getlist("origin") != [security.public_origin]:
@@ -297,9 +345,31 @@ def create_app(
                 workspace.store,
                 workspace.data_binding,
                 "secure",
+                session_token=token if kind == "session" else None,
+                context=workspace,
             )
 
         return authorize
+
+    def operation_service(auth: Authority) -> ApprovedOperationService:
+        if auth.context is None or identities is None or auth.session_token is None:
+            raise HTTPException(status_code=403, detail="secure_operation_required")
+        return ApprovedOperationService(auth.context, identities)
+
+    def reviewed_digest(decision: ApprovalDecision) -> str:
+        if decision.payload_sha256 is None:
+            raise HTTPException(status_code=422, detail="payload_sha256 is required")
+        return decision.payload_sha256
+
+    def scoped_operation(auth: Authority, operation_id: str) -> dict:
+        operation = auth.store.get_operation(operation_id)
+        if (
+            operation is None
+            or operation["workspace_id"] != auth.workspace_id
+            or operation["data_binding"] != auth.data_binding
+        ):
+            raise HTTPException(status_code=404, detail="operation not found")
+        return operation
 
     @application.get("/", include_in_schema=False)
     def index() -> HTMLResponse:
@@ -558,17 +628,29 @@ def create_app(
         ],
     ) -> dict[str, object]:
         try:
-            approval, created = auth.store.create_approval(
-                customer_id=payload.customer_id,
-                title=payload.title,
-                reason=payload.reason,
-                idempotency_key=idempotency_key,
-                created_by=(payload.created_by or "demo-user")
-                if auth.mode == "demo"
-                else auth.user_id,
-            )
+            if auth.mode == "secure":
+                assert auth.session_token is not None
+                approval, created = operation_service(auth).create_proposal(
+                    actor_id=auth.user_id,
+                    session_token=auth.session_token,
+                    customer_id=payload.customer_id,
+                    title=payload.title,
+                    reason=payload.reason,
+                    idempotency_key=idempotency_key,
+                )
+                approval = _public_approval(approval)
+            else:
+                approval, created = auth.store.create_approval(
+                    customer_id=payload.customer_id,
+                    title=payload.title,
+                    reason=payload.reason,
+                    idempotency_key=idempotency_key,
+                    created_by=payload.created_by or "demo-user",
+                )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="customer not found") from exc
+        except OperationError:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"approval": approval, "created": created}
@@ -579,6 +661,8 @@ def create_app(
         status: Annotated[Literal["pending", "approved", "rejected"] | None, Query()] = None,
     ) -> dict[str, object]:
         rows = auth.store.list_approvals(status=status)
+        if auth.mode == "secure":
+            rows = [_public_approval(auth.store.enrich_approval(row)) for row in rows]
         return {"items": rows, "count": len(rows)}
 
     @application.post("/approvals/{approval_id}/approve")
@@ -587,11 +671,27 @@ def create_app(
         decision: ApprovalDecision,
         auth: Annotated[Authority, Depends(require("approval.decide"))],
     ) -> dict[str, object]:
-        actor = (decision.approver or "demo-user") if auth.mode == "demo" else auth.user_id
         try:
-            approval, followup, created = auth.store.approve_approval(approval_id, actor)
+            if auth.mode == "secure":
+                assert auth.session_token is not None
+                approval, changed = operation_service(auth).decide(
+                    approval_id,
+                    actor_id=auth.user_id,
+                    session_token=auth.session_token,
+                    payload_sha256=reviewed_digest(decision),
+                    approve=True,
+                )
+                approval = _public_approval(approval)
+                return {
+                    "approval": approval, "changed": changed, "operation": approval["operation"]
+                }
+            approval, followup, created = auth.store.approve_approval(
+                approval_id, decision.approver or "demo-user"
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="approval not found") from exc
+        except OperationError:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         verified = auth.store.verify_followup(
@@ -611,14 +711,105 @@ def create_app(
         decision: ApprovalDecision,
         auth: Annotated[Authority, Depends(require("approval.decide"))],
     ) -> dict[str, object]:
-        actor = (decision.approver or "demo-user") if auth.mode == "demo" else auth.user_id
         try:
-            approval, changed = auth.store.reject_approval(approval_id, actor)
+            if auth.mode == "secure":
+                assert auth.session_token is not None
+                approval, changed = operation_service(auth).decide(
+                    approval_id,
+                    actor_id=auth.user_id,
+                    session_token=auth.session_token,
+                    payload_sha256=reviewed_digest(decision),
+                    approve=False,
+                )
+                approval = _public_approval(approval)
+                return {
+                    "approval": approval, "changed": changed, "operation": approval["operation"]
+                }
+            approval, changed = auth.store.reject_approval(
+                approval_id, decision.approver or "demo-user"
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="approval not found") from exc
+        except OperationError:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"approval": approval, "changed": changed}
+
+    @application.get("/api/operations/{operation_id}")
+    def get_operation(
+        operation_id: str,
+        auth: Annotated[Authority, Depends(require("read"))],
+    ) -> dict[str, object]:
+        return {"operation": _public_operation(scoped_operation(auth, operation_id))}
+
+    @application.get("/api/operations/{operation_id}/events")
+    def operation_events(
+        operation_id: str,
+        auth: Annotated[Authority, Depends(require("read"))],
+    ) -> dict[str, object]:
+        scoped_operation(auth, operation_id)
+        rows = auth.store.list_operation_events(operation_id)
+        return {"items": rows, "count": len(rows)}
+
+    @application.post("/api/operations/{operation_id}/execute")
+    def execute_operation(
+        operation_id: str,
+        confirmation: OperationConfirmation,
+        auth: Annotated[Authority, Depends(require("operation.execute"))],
+    ) -> dict[str, object]:
+        try:
+            service = operation_service(auth)
+            assert auth.session_token is not None
+            return _public_execution(
+                service.execute(
+                    operation_id,
+                    actor_id=auth.user_id,
+                    session_token=auth.session_token,
+                    payload_sha256=confirmation.payload_sha256,
+                )
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="operation not found") from exc
+
+    @application.post("/api/operations/{operation_id}/verify")
+    def verify_operation(
+        operation_id: str,
+        confirmation: OperationConfirmation,
+        auth: Annotated[Authority, Depends(require("operation.execute"))],
+    ) -> dict[str, object]:
+        try:
+            service = operation_service(auth)
+            assert auth.session_token is not None
+            return _public_execution(
+                service.verify(
+                    operation_id,
+                    actor_id=auth.user_id,
+                    session_token=auth.session_token,
+                    payload_sha256=confirmation.payload_sha256,
+                )
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="operation not found") from exc
+
+    @application.post("/api/operations/{operation_id}/revoke")
+    def revoke_operation(
+        operation_id: str,
+        confirmation: OperationConfirmation,
+        auth: Annotated[Authority, Depends(require("approval.decide"))],
+    ) -> dict[str, object]:
+        try:
+            service = operation_service(auth)
+            assert auth.session_token is not None
+            operation, changed = service.revoke(
+                operation_id,
+                actor_id=auth.user_id,
+                session_token=auth.session_token,
+                payload_sha256=confirmation.payload_sha256,
+            )
+            return {"operation": _public_operation(operation), "changed": changed}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="operation not found") from exc
 
     return application
 

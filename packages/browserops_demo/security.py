@@ -16,7 +16,9 @@ SESSION_IDLE_SECONDS = 30 * 60
 PERMISSIONS = MappingProxyType(
     {
         "viewer": frozenset({"read"}),
-        "operator": frozenset({"read", "agent.submit", "agent.cancel", "proposal.create"}),
+        "operator": frozenset(
+            {"read", "agent.submit", "agent.cancel", "proposal.create", "operation.execute"}
+        ),
         "approver": frozenset({"read", "approval.decide"}),
         "admin": frozenset(
             {
@@ -25,6 +27,7 @@ PERMISSIONS = MappingProxyType(
                 "agent.cancel",
                 "proposal.create",
                 "approval.decide",
+                "operation.execute",
                 "members.manage",
                 "audit.read",
             }

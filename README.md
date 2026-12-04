@@ -8,9 +8,10 @@ chooses from a small tool registry, reads data through Playwright, and returns
 structured records. An independent SQLite grader can check the answer and confirm
 that the demo's business state is unchanged.
 
-The separate demo application also implements follow-up proposals, approval and
-rejection, idempotent follow-up creation, and saved-record verification. Those write
-APIs are **not exposed to the read-only agent**.
+The authenticated application also supports follow-up proposals bound to immutable
+customer snapshots, separate approval and execution, atomic local write receipts,
+and independent saved-record verification. Those write APIs are **not exposed to
+the read-only agent**.
 
 ## What works today
 
@@ -18,6 +19,7 @@ APIs are **not exposed to the read-only agent**.
 |---|---|
 | Workspace | Authenticated FastAPI workbench, a separate SQLite database per workspace, 100 synthetic customers and 60 linked tickets |
 | Identity and access | Revocable sessions, CSRF and Origin checks, viewer/operator/approver/admin roles, current membership checks |
+| Approved operations | Immutable reviewed payload, revocable authority versions, separate execution, durable local receipt, verification and recovery |
 | Agent | Single-agent observe/decide/act loop, strict decisions, bounded context and execution |
 | Task workbench | Queued submission, automatic status refresh, cancellation, result details, lifecycle timeline |
 | Queue runtime | Local SQLite leases, fenced results, supervised attempt processes, bounded expired-attempt recovery |
@@ -128,7 +130,8 @@ uv run python -m browserops_demo
 The account command prompts privately for a new password; none is shipped in the
 repository. Open [http://127.0.0.1:3100](http://127.0.0.1:3100), sign in, and select
 Operations. The workbench supports customer/ticket views, proposals and decisions,
-read-only task submission, refreshed results, cancellation, and an activity timeline.
+explicit approved execution and result confirmation, read-only task submission,
+refreshed results, cancellation, and activity timelines.
 The available controls follow the workspace role; every operation is checked again
 by the server.
 
@@ -155,8 +158,8 @@ kept outside model tasks, browser JavaScript, command arguments, and artifacts.
 | Role | Workspace permissions |
 |---|---|
 | Viewer | Read business data, tasks, and events |
-| Operator | Viewer access plus submit/cancel tasks and create proposals |
-| Approver | Viewer access plus approve/reject proposals |
+| Operator | Viewer access plus submit/cancel tasks, create proposals, execute approved operations and verify saved results |
+| Approver | Viewer access plus approve/reject proposals and revoke unexecuted approvals |
 | Admin | All listed actions plus membership management and security-event inspection |
 
 For an HTTPS deployment environment, use the exact external HTTPS origin and remove
@@ -177,6 +180,26 @@ Stop old workers before upgrading. Imported tasks without a trustworthy submitti
 identity must be resubmitted; business records are preserved.
 [Round 5](docs/ROUND5.md) describes leases, fencing, cancellation, process supervision,
 and why recovered execution can repeat reads or provider charges.
+
+### Approve, execute, and confirm a follow-up
+
+Create a proposal from a customer record, then review its fixed customer snapshot,
+title, reason, and expiry in the approval queue. An approver or admin approves that
+exact payload; approval alone creates no follow-up. An operator or admin then uses
+**Execute approved operation**. The server rechecks the session, workspace binding,
+current proposer/approver authority, snapshot, and one-hour proposal lifetime before
+committing the follow-up and its receipt together.
+
+The workbench distinguishes a saved receipt from a verified result. If a response
+is lost, it queries the same operation ID. If readback is unavailable or mismatches,
+it offers confirmation again without repeating the business write. Repeated execute
+requests also reuse the committed receipt. A ready operation may be revoked before
+execution; revocation does not undo a saved follow-up.
+
+See [Round 7](docs/ROUND7.md) for the API, authority versions, state transitions,
+recovery cases, and upgrade procedure. Historical approvals remain available but
+must be resubmitted to obtain a bound execution authorization. The browser agent
+continues to have only read tools.
 
 ### Explicit synthetic demo compatibility
 
@@ -214,6 +237,7 @@ untrusted websites or production credentials are introduced.
 
 ## Project references
 
+- [Round 7 immutable approvals and recoverable local operations](docs/ROUND7.md)
 - [Round 6 identity, roles, and workspace isolation](docs/ROUND6.md)
 - [Round 5 durable task execution and upgrade guide](docs/ROUND5.md)
 - [Round 4 task workbench](docs/ROUND4.md)

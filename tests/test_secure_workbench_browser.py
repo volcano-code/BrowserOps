@@ -270,13 +270,18 @@ async def test_workspace_switch_rejects_late_old_workspace_response(
                         const response = await original(url, {...options, signal: undefined});
                         return new Promise(resolve => {
                             window.heldAlphaResponses.push(() => resolve(response));
+                            document.documentElement.setAttribute(
+                                'data-test-alpha-response-held', 'true'
+                            );
                         });
                     }
                     return original(url, options);
                 };
             }""")
             await page.locator('.nav-item[data-view="customers"]').click()
-            await page.wait_for_function("window.heldAlphaResponses.length > 0")
+            await expect(page.locator("html")).to_have_attribute(
+                "data-test-alpha-response-held", "true"
+            )
             await page.locator("#workspace-select").select_option("beta")
             await expect(page.locator("#customer-rows")).to_contain_text("Beta | ")
             await expect(page.locator("#customer-rows")).not_to_contain_text("Alpha | ")

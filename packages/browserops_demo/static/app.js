@@ -8,13 +8,14 @@ const session = {
 };
 const rolePermissions = {
   viewer: ["read"],
-  operator: ["read", "agent.submit", "agent.cancel", "proposal.create"],
+  operator: ["read", "agent.submit", "agent.cancel", "proposal.create", "operation.execute"],
   approver: ["read", "approval.decide"],
-  admin: ["read", "agent.submit", "agent.cancel", "proposal.create", "approval.decide", "members.manage", "audit.read"]
+  admin: ["read", "agent.submit", "agent.cancel", "proposal.create", "approval.decide", "operation.execute", "members.manage", "audit.read"]
 };
 const can = (permission) => session.authenticated && (rolePermissions[session.role] || []).includes(permission);
 const staleRequest = () => new DOMException("Workspace request was superseded", "AbortError");
 const currentScope = (generation) => generation === session.generation && session.authenticated;
+const operationView = { busy: new Set(), uncertain: new Map(), proposal: null };
 const agentView = {
   refresh: null, timer: null, detailId: null, detailVersion: 0,
   submission: null, cancelling: new Set(), listHtml: null, detailHtml: null, defaultInstruction: null
@@ -68,6 +69,9 @@ function clearWorkspace() {
   agentView.detailHtml = null;
   agentView.submission = null;
   agentView.cancelling.clear();
+  operationView.busy.clear();
+  operationView.uncertain.clear();
+  operationView.proposal = null;
   state.customers = [];
   state.tickets = [];
   state.approvals = [];
@@ -148,6 +152,9 @@ async function acceptSession(data) {
   $("#session-username").textContent = data.user.username;
   $("#environment-name").textContent = data.mode === "demo" ? "Demo environment" : "Signed-in workspace";
   $("#logout-button").hidden = data.mode === "demo";
+  $("#proposal-intro").textContent = data.mode === "demo"
+    ? "This creates an approval request only. Approval creates its follow-up in this demo."
+    : "Submit an exact follow-up for review. Approval and execution are separate; an authorized operator must execute the approved request.";
   $("#workspace-select").innerHTML = data.workspaces.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("");
   $("#auth-panel").hidden = true;
   $("#workspace-shell").hidden = false;
@@ -240,7 +247,7 @@ function setView(view) {
     customers: ["Customer directory", "Search and filter the deterministic CRM dataset."],
     tickets: ["Support tickets", "Review customer-linked issues and their current status."],
     "agent-runs": ["Agent tasks", "Track customer queries, review results, and manage running tasks."],
-    approvals: ["Approval queue", "Review each proposed write before it changes CRM data."],
+    approvals: ["Approval queue", "Review exact proposals, approve them, and confirm authorized execution."],
     followups: ["Follow-up tasks", "Only approved proposals appear here."],
     workspace: ["Workspace access", "Manage member roles and review workspace activity."]
   };
@@ -326,33 +333,126 @@ async function loadTickets() {
     </tr>`).join("") || '<tr><td colspan="6" class="empty">No tickets found.</td></tr>';
 }
 
+const operationLabels = {
+  pending_approval: "Awaiting approval", ready: "Ready to execute", rejected: "Rejected",
+  revoked: "Revoked", committed: "Saved · confirmation pending", verified: "Verified",
+  verification_failed: "Saved · verification failed"
+};
+const operationMessages = {
+  pending_approval: "Review this exact follow-up and customer snapshot. Approval does not write to CRM.",
+  ready: "Approved. An authorized operator can execute this saved request.",
+  rejected: "This proposal was rejected. No follow-up was created.",
+  revoked: "Approval was revoked before execution. No follow-up was created.",
+  committed: "The write was saved. Confirm the persisted result before considering it complete.",
+  verified: "The saved follow-up matches the approved request.",
+  verification_failed: "A saved write exists, but verification did not pass. Recheck the record; this request cannot create another follow-up."
+};
+const operationExpired = (operation) => operation && ["pending_approval", "ready"].includes(operation.status) && Number(operation.expires_at) * 1000 <= Date.now();
+const operationErrorMessage = (error) => ({
+  operation_expired: "This approval has expired. Submit a new proposal.",
+  approval_expired: "This approval has expired. Submit a new proposal.",
+  authority_revoked: "The authority for this request has changed. Submit a new proposal for review.",
+  authorization_revoked: "The authority for this request has changed. Submit a new proposal for review.",
+  source_changed: "The customer record changed after this proposal. Submit a new proposal with the current customer details.",
+  customer_changed: "The customer record changed after this proposal. Submit a new proposal with the current customer details.",
+  payload_mismatch: "The reviewed version no longer matches this request. Refresh before continuing.",
+  operation_unbound: "This historical request must be submitted again before it can be executed.",
+  operation_not_ready: "This request is no longer ready for execution. Refresh its saved state.",
+  operation_already_committed: "This request already has a saved write. Check the saved result.",
+  verification_unavailable: "The write is saved, but its result could not be checked. Recheck the saved result.",
+  verification_mismatch: "The saved record differs from the approved request. Recheck the record before taking further action."
+})[error.message] || error.message;
+
 function approvalCard(approval, compact = false) {
-  const buttons = approval.status === "pending" && can("approval.decide") ? `
-    <div class="approval-actions">
-      <button class="button button-quiet" data-decision="reject" data-id="${escapeHtml(approval.id)}">Reject</button>
-      <button class="button button-primary" data-decision="approve" data-id="${escapeHtml(approval.id)}">Approve & create</button>
-    </div>` : "";
+  const operation = approval.operation;
+  const secure = session.mode === "secure";
+  const expired = operationExpired(operation);
+  const label = secure
+    ? (operation ? (expired ? "Expired · resubmit" : operationLabels[operation.status] || operation.status) : "Historical record")
+    : approval.status;
+  const stateBadge = secure
+    ? `<span class="badge badge-operation-${escapeHtml(expired ? "expired" : operation?.status || "legacy")}" data-operation-status>${escapeHtml(label)}</span>`
+    : badge(approval.status);
   if (compact) return `
     <div class="compact-item">
       <div><strong>${escapeHtml(approval.title)}</strong><small>${escapeHtml(approval.customer_id)} · ${escapeHtml(approval.created_by)}</small></div>
-      ${badge(approval.status)}
+      ${stateBadge}
     </div>`;
+  const busy = operation && operationView.busy.has(operation.id);
+  const uncertain = operation && operationView.uncertain.has(operation.id);
+  const disabled = busy ? "disabled" : "";
+  let buttons = "";
+  if (approval.status === "pending" && can("approval.decide") && (!secure || (operation && !expired))) {
+    buttons += `<button class="button button-quiet" data-decision="reject" data-id="${escapeHtml(approval.id)}" ${disabled}>Reject</button>
+      <button class="button button-primary" data-decision="approve" data-id="${escapeHtml(approval.id)}" ${disabled}>${secure ? "Approve request" : "Approve & create"}</button>`;
+  }
+  if (secure && operation) {
+    const operationId = escapeHtml(operation.id);
+    if (uncertain && can("operation.execute")) {
+      buttons += `<button class="button button-primary" data-operation-action="recover" data-operation-id="${operationId}" ${disabled}>Check saved result</button>`;
+    } else if (operation.status === "ready" && !expired && can("operation.execute")) {
+      buttons += `<button class="button button-primary" data-operation-action="execute" data-operation-id="${operationId}" ${disabled}>Execute approved follow-up</button>`;
+    } else if (["committed", "verification_failed"].includes(operation.status) && can("operation.execute")) {
+      buttons += `<button class="button button-primary" data-operation-action="verify" data-operation-id="${operationId}" ${disabled}>Recheck saved result</button>`;
+    }
+    if (operation.status === "ready" && can("approval.decide")) {
+      buttons += `<button class="button button-quiet" data-operation-action="revoke" data-operation-id="${operationId}" ${disabled}>Revoke approval</button>`;
+    }
+  }
+  let review = "";
+  if (secure && operation) {
+    const payload = operation.payload;
+    const customer = payload.customer_snapshot;
+    review = `
+      <dl class="operation-facts">
+        <div><dt>Customer at submission</dt><dd>${escapeHtml(customer.name)} · ${escapeHtml(customer.id)}</dd></div>
+        <div><dt>Contact</dt><dd>${escapeHtml(customer.email)}</dd></div>
+        <div><dt>Owner / priority</dt><dd>${escapeHtml(customer.owner)} · ${escapeHtml(customer.priority)}</dd></div>
+        <div><dt>Last contact / status</dt><dd>${escapeHtml(customer.last_contact)} · ${escapeHtml(customer.status)}</dd></div>
+        <div><dt>Approval expires</dt><dd>${escapeHtml(runTimeLabel(operation.expires_at))}</dd></div>
+        <div><dt>Reviewed version</dt><dd class="operation-digest" title="${escapeHtml(operation.payload_sha256)}">${escapeHtml(operation.payload_sha256.slice(0, 16))}</dd></div>
+      </dl>
+      <p class="operation-help ${operation.status === "verification_failed" || expired || uncertain ? "operation-warning" : ""}">${escapeHtml(uncertain ? "The response was interrupted. Check this saved request before retrying any action." : expired ? "The approval window has expired. Submit a new proposal to continue." : operationMessages[operation.status] || "Review the saved operation state.")}</p>
+      ${operation.result?.id ? `<div class="operation-result">Saved follow-up: <strong>${escapeHtml(operation.result.id)}</strong>${operation.verified_at ? ` · Checked ${escapeHtml(runTimeLabel(operation.verified_at))}` : ""}</div>` : ""}
+      ${operation.error_code ? `<p class="operation-warning">${escapeHtml(operationErrorMessage({message: operation.error_code}))}</p>` : ""}
+      <details class="operation-history"><summary data-operation-history="${escapeHtml(operation.id)}">Execution history</summary><ol data-operation-events="${escapeHtml(operation.id)}"><li>Open to load recorded activity.</li></ol></details>`;
+  } else if (secure) {
+    review = '<p class="operation-help">This historical request has no bound review snapshot. Create a new proposal to approve and execute it.</p>';
+  } else {
+    review = `<div class="approval-meta">Idempotency key: ${escapeHtml(approval.idempotency_key)}</div>`;
+  }
   return `
-    <article class="approval-card">
-      <div class="approval-card-header"><div><h3>${escapeHtml(approval.title)}</h3><span class="approval-meta">${escapeHtml(approval.id)} · ${escapeHtml(approval.customer_id)} · Created by ${escapeHtml(approval.created_by)}</span></div>${badge(approval.status)}</div>
+    <article class="approval-card" data-approval-id="${escapeHtml(approval.id)}" ${operation ? `data-operation-id="${escapeHtml(operation.id)}"` : ""}>
+      <div class="approval-card-header"><div><h3>${escapeHtml(approval.title)}</h3><span class="approval-meta">${escapeHtml(approval.id)} · ${escapeHtml(approval.customer_id)} · Created by ${escapeHtml(approval.created_by)}</span></div>${stateBadge}</div>
       <p>${escapeHtml(approval.reason)}</p>
-      <div class="approval-meta">Idempotency key: ${escapeHtml(approval.idempotency_key)}</div>
-      ${buttons}
+      ${review}
+      ${buttons ? `<div class="approval-actions">${buttons}</div>` : ""}
     </article>`;
+}
+
+function renderApprovals() {
+  const histories = new Map(Array.from($("#approval-list").querySelectorAll(".operation-history")).map((node) => {
+    const events = node.querySelector("[data-operation-events]");
+    return [events.dataset.operationEvents, { open: node.open, content: events.innerHTML }];
+  }));
+  $("#approval-list").innerHTML = state.approvals.map((item) => approvalCard(item)).join("") ||
+    '<div class="panel empty">No approval requests yet. Create a proposal from the customer directory.</div>';
+  $("#approval-list").querySelectorAll(".operation-history").forEach((node) => {
+    const events = node.querySelector("[data-operation-events]");
+    const previous = histories.get(events.dataset.operationEvents);
+    if (previous) {
+      node.open = previous.open;
+      events.innerHTML = previous.content;
+    }
+  });
+  $("#overview-approvals").innerHTML = state.approvals.filter((item) => item.status === "pending").slice(0, 3).map((item) => approvalCard(item, true)).join("") ||
+    '<div class="empty">No pending approvals.</div>';
 }
 
 async function loadApprovals() {
   const data = await api("/approvals");
   state.approvals = data.items;
-  $("#approval-list").innerHTML = data.items.map((item) => approvalCard(item)).join("") ||
-    '<div class="panel empty">No approval requests yet. Create a proposal from the customer directory.</div>';
-  $("#overview-approvals").innerHTML = data.items.filter((item) => item.status === "pending").slice(0, 3).map((item) => approvalCard(item, true)).join("") ||
-    '<div class="empty">No pending approvals.</div>';
+  renderApprovals();
   await loadSummary();
 }
 
@@ -621,6 +721,7 @@ function openProposal(customerId) {
   if (!can("proposal.create")) return;
   const customer = state.customers.find((item) => item.id === customerId);
   if (!customer) return;
+  operationView.proposal = null;
   $("#proposal-customer-id").value = customer.id;
   $("#proposal-customer-name").value = `${customer.name} (${customer.id})`;
   $("#proposal-title").value = "Schedule customer follow-up";
@@ -632,46 +733,137 @@ async function submitProposal(event) {
   event.preventDefault();
   if (!can("proposal.create")) return;
   const generation = session.generation;
-  const customerId = $("#proposal-customer-id").value;
+  const body = JSON.stringify({
+    customer_id: $("#proposal-customer-id").value,
+    title: $("#proposal-title").value,
+    reason: $("#proposal-reason").value,
+    ...(session.mode === "demo" ? { created_by: "Demo Operator" } : {})
+  });
+  if (!operationView.proposal || operationView.proposal.body !== body) {
+    operationView.proposal = { body, key: `ui-${crypto.randomUUID()}` };
+  }
+  const submission = operationView.proposal;
   const button = $("#submit-proposal");
   button.disabled = true;
   try {
     const result = await api("/approvals", {
-      method: "POST",
-      headers: { "Idempotency-Key": `ui-${crypto.randomUUID()}` },
-      body: JSON.stringify({
-        customer_id: customerId,
-        title: $("#proposal-title").value,
-        reason: $("#proposal-reason").value,
-        ...(session.mode === "demo" ? { created_by: "Demo Operator" } : {})
-      })
+      method: "POST", headers: { "Idempotency-Key": submission.key }, body
     });
+    operationView.proposal = null;
     $("#proposal-dialog").close();
     notice(result.created ? "Proposal submitted. No CRM record has been changed." : "Existing proposal returned.");
     await Promise.all([loadApprovals(), loadFollowups()]);
   } catch (error) {
-    reportError(error);
+    if (currentScope(generation) && error.name !== "AbortError" && !error.status) {
+      notice("The response was interrupted. Retry the unchanged proposal to check the same saved request.", true);
+    } else reportError(error);
   } finally {
     if (currentScope(generation)) button.disabled = !can("proposal.create");
   }
 }
 
 async function decideApproval(action, approvalId) {
-  if (!can("approval.decide")) return;
-  const endpoint = `/approvals/${encodeURIComponent(approvalId)}/${action}`;
+  if (!can("approval.decide") || !["approve", "reject"].includes(action)) return;
+  const approval = state.approvals.find((item) => item.id === approvalId);
+  const operation = approval?.operation;
+  if (session.mode === "secure" && (!operation || operationView.busy.has(operation.id))) return;
+  const generation = session.generation;
+  if (operation) operationView.busy.add(operation.id);
+  renderApprovals();
   try {
-    const result = await api(endpoint, {
+    const result = await api(`/approvals/${encodeURIComponent(approvalId)}/${action}`, {
       method: "POST",
-      body: JSON.stringify(session.mode === "demo" ? { approver: "Demo Operator" } : {})
+      body: JSON.stringify(session.mode === "demo"
+        ? { approver: "Demo Operator" }
+        : { payload_sha256: operation.payload_sha256 })
     });
     if (action === "approve") {
-      notice(result.verified
-        ? `Approved. Follow-up ${result.followup.id} was independently verified.`
-        : "Approved, but verification failed. Check the operation record.");
-    } else {
-      notice("Proposal rejected. No follow-up was created.");
-    }
+      notice(session.mode === "secure"
+        ? "Request approved. No follow-up has been created; execution is a separate action."
+        : result.verified
+          ? `Approved. Follow-up ${result.followup.id} was independently verified.`
+          : "Approved, but verification failed. Check the operation record.");
+    } else notice("Proposal rejected. No follow-up was created.");
     await Promise.all([loadApprovals(), loadFollowups()]);
+  } catch (error) {
+    if (currentScope(generation) && error.name !== "AbortError") {
+      notice(operationErrorMessage(error), true);
+      if (!error.status || error.status >= 500) await loadApprovals().catch(reportError);
+    }
+  } finally {
+    if (currentScope(generation)) {
+      if (operation) operationView.busy.delete(operation.id);
+      renderApprovals();
+    }
+  }
+}
+
+async function recoverOperation(operation) {
+  const saved = await api(`/api/operations/${encodeURIComponent(operation.id)}`);
+  if (saved.operation.payload_sha256 !== operation.payload_sha256) throw new Error("The saved request does not match the reviewed version.");
+  // Recovery reads the existing ledger and may verify a committed record. It
+  // never sends another execute request without a new, explicit user action.
+  let result = { operation: saved.operation };
+  if (["committed", "verification_failed"].includes(saved.operation.status)) {
+    result = await api(`/api/operations/${encodeURIComponent(operation.id)}/verify`, {
+      method: "POST", body: JSON.stringify({ payload_sha256: operation.payload_sha256 })
+    });
+  }
+  operationView.uncertain.delete(operation.id);
+  return result;
+}
+
+function operationNotice(operation) {
+  if (operation.status === "verified") return `Saved follow-up ${operation.result.id} is independently verified.`;
+  if (operation.status === "ready") return "No saved write was found. The approved request is ready for an explicit execution.";
+  return operationMessages[operation.status] || "The saved operation state was refreshed.";
+}
+
+async function actOnOperation(action, operationId) {
+  if (!["execute", "verify", "revoke", "recover"].includes(action)) return;
+  if (!can(action === "revoke" ? "approval.decide" : "operation.execute")) return;
+  const operation = state.approvals.find((item) => item.operation?.id === operationId)?.operation;
+  if (!operation || operationView.busy.has(operationId)) return;
+  const generation = session.generation;
+  operationView.busy.add(operationId);
+  renderApprovals();
+  try {
+    const result = action === "recover" ? await recoverOperation(operation) : await api(`/api/operations/${encodeURIComponent(operationId)}/${action}`, {
+      method: "POST", body: JSON.stringify({ payload_sha256: operation.payload_sha256 })
+    });
+    operationView.uncertain.delete(operationId);
+    notice(operationNotice(result.operation), result.operation.status === "verification_failed");
+    await Promise.all([loadApprovals(), loadFollowups()]);
+  } catch (error) {
+    if (!currentScope(generation) || error.name === "AbortError") return;
+    if ((action === "execute" || action === "recover") && (!error.status || error.status >= 500)) {
+      operationView.uncertain.set(operationId, operation.payload_sha256);
+      try {
+        const recovered = await recoverOperation(operation);
+        if (!currentScope(generation)) return;
+        notice(operationNotice(recovered.operation), recovered.operation.status === "verification_failed");
+        await Promise.all([loadApprovals(), loadFollowups()]);
+      } catch (recoveryError) {
+        if (currentScope(generation) && recoveryError.name !== "AbortError") notice("The saved outcome could not be checked. Use Check saved result; do not submit a new proposal for the same action.", true);
+      }
+    } else notice(operationErrorMessage(error), true);
+  } finally {
+    if (currentScope(generation)) {
+      operationView.busy.delete(operationId);
+      renderApprovals();
+    }
+  }
+}
+
+async function loadOperationHistory(operationId) {
+  const selector = `[data-operation-events="${CSS.escape(operationId)}"]`;
+  if (!document.querySelector(selector)) return;
+  try {
+    const data = await api(`/api/operations/${encodeURIComponent(operationId)}/events`);
+    // A status refresh may have replaced the card while this read was in flight.
+    const target = document.querySelector(selector);
+    if (!target) return;
+    target.innerHTML = data.items.map((event) => `<li><strong>${escapeHtml(String(event.kind || event.action || "Recorded").replaceAll("_", " "))}</strong><span>${escapeHtml(runTimeLabel(event.created_at))}${event.actor_id ? ` · ${escapeHtml(event.actor_id)}` : ""}</span>${event.code ? `<small>${escapeHtml(event.code)}</small>` : ""}</li>`).join("") || "<li>No recorded activity.</li>";
   } catch (error) {
     reportError(error);
   }
@@ -723,12 +915,14 @@ async function updateMember(userId, remove = false) {
 }
 
 document.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-view], [data-propose], [data-decision], [data-run-detail], [data-cancel-run], [data-close-proposal], [data-member-save], [data-member-remove]");
+  const target = event.target.closest("[data-view], [data-propose], [data-decision], [data-run-detail], [data-cancel-run], [data-close-proposal], [data-member-save], [data-member-remove], [data-operation-action], [data-operation-history]");
   if (!target || target.disabled) return;
   if (target.hasAttribute("data-close-proposal")) $("#proposal-dialog").close();
   if (target.dataset.view) setView(target.dataset.view);
   if (target.dataset.propose) openProposal(target.dataset.propose);
   if (target.dataset.decision) decideApproval(target.dataset.decision, target.dataset.id);
+  if (target.dataset.operationAction) actOnOperation(target.dataset.operationAction, target.dataset.operationId);
+  if (target.dataset.operationHistory) loadOperationHistory(target.dataset.operationHistory);
   if (target.dataset.runDetail) openAgentDetail(target.dataset.runDetail);
   if (target.dataset.cancelRun) cancelAgentTask(target.dataset.cancelRun);
   if (target.dataset.memberSave) updateMember(target.dataset.memberSave);

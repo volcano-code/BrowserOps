@@ -1,5 +1,9 @@
 # Round 6 — identity, roles, and workspace isolation
 
+This document records the Round 6 boundary. [Round 7](ROUND7.md) extends it with
+immutable approvals, explicit local execution, an operation ledger, and authority
+versioning. In current secure mode, approval alone no longer creates a follow-up.
+
 This round adds authenticated access to the existing CRM workbench, approval APIs,
 and read-only task queue. The normal application and worker start in `secure` mode.
 An explicit `demo` mode remains for synthetic evaluation and historical regression

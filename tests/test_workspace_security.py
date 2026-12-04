@@ -319,8 +319,28 @@ def test_role_matrix_is_enforced_on_reads_submission_cancellation_and_decisions(
     secured.identity.set_membership(secured.user["id"], "acme", role)
     client = secured.client
     run = seed_run(secured, secured.acme, "RUN-ROLE-EXISTING")
-    approval = seed_approval(secured.acme)
-    rejected = seed_approval(secured.acme, "security-rejected")
+    proposer = secured.identity.create_user("proposal-owner", PASSWORD)
+    secured.identity.set_membership(proposer["id"], "acme", "operator")
+    with TestClient(client.app, base_url=ORIGIN) as proposer_client:
+        login = proposer_client.post(
+            "/api/auth/login",
+            headers={"Origin": ORIGIN},
+            json={"username": "proposal-owner", "password": PASSWORD},
+        )
+        assert login.status_code == 200
+        records = []
+        for marker in ("security-proposal", "security-rejected"):
+            proposal = proposer_client.post(
+                "/approvals",
+                headers={
+                    **secured.write_headers(key=marker),
+                    "X-CSRF-Token": login.json()["csrf_token"],
+                },
+                json=proposal_payload(),
+            )
+            assert proposal.status_code == 201, proposal.text
+            records.append(proposal.json()["approval"])
+    approval, rejected = records
     assert client.get("/crm/customers", headers=secured.read_headers()).status_code == 200
     assert client.get("/api/agent/runs", headers=secured.read_headers()).status_code == 200
     submissions = (
@@ -335,7 +355,7 @@ def test_role_matrix_is_enforced_on_reads_submission_cancellation_and_decisions(
         response = client.post(
             f"/approvals/{record['id']}/{decision}",
             headers=secured.write_headers(),
-            json={},
+            json={"payload_sha256": record["operation"]["payload_sha256"]},
         )
         assert response.status_code == (200 if can_approve else 403), response.text
     for path in ("/api/workspace/members", "/api/workspace/audit"):
@@ -408,7 +428,7 @@ def test_cross_workspace_run_and_approval_ids_cannot_read_or_mutate_the_source(s
             secured.client.post(
                 f"/approvals/{approval['id']}/{decision}",
                 headers=secured.write_headers("beta"),
-                json={},
+                json={"payload_sha256": "0" * 64},
             ).status_code
             == 404
         )
@@ -489,11 +509,24 @@ def test_proposal_and_decision_actor_labels_cannot_impersonate_another_user(secu
     decision = secured.client.post(
         f"/approvals/{approval['id']}/approve",
         headers=secured.write_headers(),
-        json={"approver": "forged-administrator"},
+        json={
+            "approver": "forged-administrator",
+            "payload_sha256": approval["operation"]["payload_sha256"],
+        },
     )
     assert decision.status_code == 200
     assert decision.json()["approval"]["decided_by"] == secured.user["id"]
-    assert decision.json()["verified"] is True
+    operation = decision.json()["approval"]["operation"]
+    assert operation["status"] == "ready"
+    assert secured.acme.store.list_followups() == []
+    executed = secured.client.post(
+        f"/api/operations/{operation['id']}/execute",
+        headers=secured.write_headers(),
+        json={"payload_sha256": operation["payload_sha256"]},
+    )
+    assert executed.status_code == 200, executed.text
+    assert executed.json()["operation"]["executed_by"] == secured.user["id"]
+    assert executed.json()["verified"] is True
 
 
 def test_ambiguous_headers_and_invalid_credentials_never_fall_back_to_session(secured) -> None:

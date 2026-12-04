@@ -1,0 +1,186 @@
+# Round 9 — reproducible secure runtime measurements
+
+Round 9 adds a fixture-only benchmark for the authenticated read-only queue. It
+runs the actual worker CLI, one isolated Chromium per attempt, a real private
+FastAPI workspace, and independent host-side answer verification. The benchmark
+also measures cancellation and recovery after an actual supervisor `SIGKILL`.
+It produces observations tied to a code revision and runner; it does not establish
+production capacity or a service-level objective.
+
+## Run the benchmark
+
+Use the supported Linux host and Chromium/bubblewrap setup from
+[Round 8](ROUND8.md#host-setup-and-preflight). Required namespaces and pidfd support
+must be available. A missing isolation prerequisite fails the command; there is
+no unisolated fallback.
+
+```bash
+uv sync --locked --dev
+uv run python scripts/check_browser_isolation.py
+uv run python -m browserops_agent benchmark \
+  --output artifacts/runtime-benchmark \
+  --concurrency 1 2 4 --samples-per-level 12 --fault-repetitions 1
+```
+
+The output directory must be new. Omitting `--output` creates a unique directory
+under `artifacts/`. Exit status is `0` only when all configured load and fault
+acceptance checks pass, `1` for an executed benchmark that fails, and `2` for CLI
+configuration or output-creation errors. The benchmark has no model-provider
+option. It removes inherited model credentials/configuration from worker
+environments and uses the deterministic fixture planner only.
+
+Defaults are 12 measured tasks at each of 1, 2 and 4 workers, one warmup task per
+worker in each level, one cancellation probe, and one supervisor-crash probe.
+This is 36 measured tasks, 7 warmup tasks, and 2 fault tasks (the crash task has two
+attempts). Configurable limits are:
+
+| Option | Default | Accepted range |
+|---|---:|---|
+| `--concurrency` | `1 2 4` | Distinct integers from 1 through 8 |
+| `--samples-per-level` | 12 | 1–500, at least the largest worker count |
+| `--warmup-per-worker` | 1 | 1–10 |
+| `--fault-repetitions` | 1 | 1–10 for each fault kind |
+| `--poll-seconds` | 0.025 | 0.005–1 seconds |
+| `--batch-timeout-seconds` | 180 | 10–3600 seconds |
+| `--total-timeout-seconds` | 600 | 30–7200 seconds |
+
+Larger sample/repetition counts require a suitable total deadline. Completion and
+cleanup are bounded; the total deadline starts the controller's cancellation and
+cleanup path, so it is not a strict maximum wall time including teardown.
+
+## Workload and measurement boundary
+
+Each concurrency level gets a fresh synthetic secure workspace. It contains the
+same 100 customers and 60 tickets used by the demo. The task sequence repeats:
+customer `CUST-0005` lookup, high-priority customers inactive for at least 14 days,
+and open tickets for `CUST-0005`. The submitted tasks contain no expected answer
+rows. Every task is independently graded against the original business snapshot.
+
+Workers are started before warmup. Warmups warm executable and host caches; the
+worker still launches a fresh browser for every measured attempt. A finite batch
+is enqueued through the trusted queue API. This includes enqueue/claim overhead,
+queue waiting, attempt startup, kernel preflight, browser startup, fixture
+planning, browser reads, worker grading and durable completion. It excludes HTTP
+submission and UI latency. Controller regrading and evidence export occur after
+the batch timing window.
+
+| Measurement | Source and meaning |
+|---|---|
+| Queue wait | Fractional SQLite `claimed` event time minus `queued` event time |
+| Active duration | Fractional terminal event time minus `claimed` event time |
+| End-to-end duration | Fractional terminal event time minus `queued` event time |
+| Observed duration | Controller monotonic time before an enqueue through its first terminal observation |
+| Batch makespan | Controller monotonic time before the first enqueue through the end of terminal polling |
+| Verified throughput | Independently verified tasks observed within the window divided by the full batch makespan |
+| Peak observed running | Maximum running-row count seen by polling; short overlaps can be missed |
+
+The queue row's human-readable timestamps have second precision and are **not**
+used for latency measurement. The event table retains fractional wall-clock
+seconds. A clock rollback, malformed event sequence or unexpected retry invalidates
+a load sample instead of silently clamping it. Controller monotonic and database
+wall clocks are never subtracted from each other. Polling-based measurements
+include observation delay, which is recorded through the polling interval.
+
+Results freeze at the observation cutoff. A task finishing during later grading
+cannot enter an earlier throughput numerator. Failed, cancelled, unverified and
+incomplete tasks remain in sample counts; available timing summaries include
+failure samples. Warmups have separate summaries and are excluded from the measured
+throughput. Completed phase reports are saved incrementally. An interrupted phase
+can lack a complete sample set and always makes the overall run unsuccessful.
+
+Quantiles use the nearest-rank rule. With the default 12 measured samples per
+level, both P95 and P99 are the observed maximum. At least 20 and 100 observations,
+respectively, are needed merely for those ranks to fall below the maximum; those
+sample sizes do not create confidence guarantees. Do not describe these small
+shared-runner observations as a production P99 or an SLA. Throughput is verified
+business tasks per second, not HTTP QPS or maximum sustainable capacity.
+
+## Real fault probes
+
+The private server has a test-only, bounded gate on a reviewed business read.
+Authentication/workspace binding remains available. Each probe waits until an
+actually launched, isolated browser request reaches that gate, then injects the
+fault while the attempt is active. The gate is not part of the production app.
+
+**Cancellation:** the controller requests cancellation through the queue API,
+observes durable `cancelled`, and measures when tracked attempt descendants stop
+running. Acceptance requires no published result, no business-state mutation,
+the correct cancellation events, and retirement of the attempt's service token.
+
+**Supervisor crash:** the controller sends `SIGKILL` to the owned supervisor only
+and immediately starts a replacement worker. The 3-second lease expires through
+the normal database clock; the controller never rewrites the lease or advances
+time. Acceptance requires lease-expired/requeued/second-claim events, a verified
+second attempt, and unchanged business state. While attempt 2 is active, the
+controller submits a deliberately stale result with attempt 1's ownership token
+through the ordinary queue API. The queue must reject it without publishing a
+terminal result or adding an event.
+
+The report separately records kill-to-reclaim, kill-to-verified-terminal and
+kill-to-old-tracked-processes-stopped. Process identities include PID and process
+starttime ticks; signals use Linux pidfds so a recycled PID is not signalled.
+A zombie is classified as not running, not as reaped. The snapshot covers observed
+descendants, not every possible future fork. Cleanup fallbacks run after measured
+observations and cannot turn a failed lifecycle probe into a successful one.
+
+A killed supervisor cannot execute its token-revocation `finally` block. The old
+read-only capability row can remain valid until TTL expiry or deletion of the
+private fixture. The report records residual row counts and maximum remaining TTL
+without recording credential values or hashes. The replacement retires its own
+capability normally. Immediate lease-bound revocation remains a future runtime
+improvement; result fencing and process cleanup do not imply it already exists.
+
+## Verification and exported evidence
+
+A successful sample needs more than a `verified` queue status. The controller checks
+exact agreement between the queue result, `worker-result.json` and `run.json`;
+original task and goal; complete journal/hash-chain consistency; fixture usage
+with zero tokens and cost; answer grounding in observed records; screenshot
+hashes; and a fresh independent database grade from the original baseline.
+The isolation report must show a launched Chromium, mandatory bubblewrap, all six
+namespace checks and protected-path checks.
+
+`report.json` records the configuration, source commit and dirty flag, dependency
+versions, lockfile hash, Chromium binary hash, kernel, CPU/memory/cgroup information,
+worker settings, raw samples and fault facts. `report.md` is the readable summary;
+`samples.jsonl` contains both warmup and measured samples with their phase labels.
+
+The exporter copies original bytes for a bounded whitelist of execution JSON,
+JSONL and requested screenshots. It records each exported file's size and SHA-256,
+rejects symlinks, nonregular files, oversized evidence and recognized service-token
+strings, and excludes databases/control files. Journal replay remains possible:
+
+```bash
+uv run python -m browserops_agent replay \
+  artifacts/runtime-benchmark/evidence/RUN-C1-MEASURED-0000/attempt-001/events.jsonl
+```
+
+Synthetic temporary source paths remain in the original evidence to preserve its
+hash chain. Those paths are provenance, not locations of exported screenshots.
+Private workspace/identity databases live outside the report directory and are
+removed after workers stop. Importing an app factory or `DemoStore` no longer
+initializes the caller's default databases; explicit legacy `app`/`store` imports
+still return the real objects. Fresh-process regression tests cover ambient
+configuration isolation and preserve the existing default secure application.
+
+Partial fault artifacts are retained as diagnostics on failure. They do not pass
+successful-run verification. Journal hashes provide tamper evidence, not signed
+authenticity against an attacker controlling the trusted host and all evidence.
+The independent grader, broker and controller remain trusted host processes.
+
+## Cloud gate and interpretation
+
+Cloud CI runs this benchmark after the complete pytest suite and OpsBench replay.
+It uploads the report, raw samples and whitelisted evidence in
+`browserops-round9-evidence`, along with the existing isolation and evaluation
+artifacts. The gate requires correctness, real isolation, evidence integrity,
+actual fault recovery and bounded completion. It intentionally has no numeric
+speed threshold on a shared hosted runner.
+
+Inspect the artifact from the latest push commit and both CI and CodeQL results.
+A preflight report alone does not establish a launched browser, and a passing
+fixture run does not establish live-model quality. These results cover one host,
+a local SQLite queue, deterministic fixture planning and synthetic read-only
+business data. Real model reliability/cost, external connectors, deployment
+packaging, operational monitoring and deployment-specific resource controls
+remain separate milestones.

@@ -78,6 +78,18 @@ def parser() -> argparse.ArgumentParser:
     worker = commands.add_parser("worker")
     add_worker_arguments(worker)
 
+    benchmark = commands.add_parser(
+        "benchmark", help="Measure fixture-only secure workers and real fault recovery"
+    )
+    benchmark.add_argument("--output", type=Path)
+    benchmark.add_argument("--concurrency", type=int, nargs="+", default=[1, 2, 4])
+    benchmark.add_argument("--samples-per-level", type=int, default=12)
+    benchmark.add_argument("--warmup-per-worker", type=int, default=1)
+    benchmark.add_argument("--fault-repetitions", type=int, default=1)
+    benchmark.add_argument("--poll-seconds", type=float, default=0.025)
+    benchmark.add_argument("--batch-timeout-seconds", type=float, default=180)
+    benchmark.add_argument("--total-timeout-seconds", type=float, default=600)
+
     replay = commands.add_parser("replay")
     replay.add_argument("journal", type=Path)
     return result
@@ -88,6 +100,27 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "worker":
             return run_worker_command(args)
+        if args.command == "benchmark":
+            # Benchmark-only dependencies and fixture state are never loaded by
+            # help, replay, or the ordinary agent/worker commands.
+            from .benchmarks.runner import BenchmarkConfig, run_benchmark
+
+            config = BenchmarkConfig(
+                concurrency=tuple(args.concurrency),
+                samples_per_level=args.samples_per_level,
+                warmup_per_worker=args.warmup_per_worker,
+                fault_repetitions=args.fault_repetitions,
+                poll_seconds=args.poll_seconds,
+                batch_timeout_seconds=args.batch_timeout_seconds,
+                total_timeout_seconds=args.total_timeout_seconds,
+            )
+            output = args.output or Path("artifacts") / f"benchmark-{uuid.uuid4().hex[:12]}"
+            report = asyncio.run(run_benchmark(output, config))
+            print(json.dumps({
+                "status": report["status"], "error_code": report.get("error_code"),
+                "report": str((output / "report.json").resolve()),
+            }, indent=2))
+            return 0 if report["status"] == "passed" else 1
         if args.command == "replay":
             events = verify_journal(args.journal)
             run_file = args.journal.parent / "run.json"

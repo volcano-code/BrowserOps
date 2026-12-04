@@ -6,6 +6,7 @@ import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import RLock
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -26,11 +27,17 @@ from .identity import (
 from .operation_service import ApprovedOperationService
 from .operations import OperationError
 from .security import SESSION_TTL_SECONDS, SecurityConfig, allows
-from .store import DemoStore, store
+from .store import DemoStore, get_default_store
 from .workspaces import WorkspaceContext, WorkspaceRegistry
 
 STATIC_DIR = Path(__file__).parent / "static"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _demo_store() -> DemoStore:
+    """Keep explicit legacy overrides without opening a database at import time."""
+    override = globals().get("store")
+    return override if override is not None else get_default_store()
 
 
 class FollowupProposal(BaseModel):
@@ -291,7 +298,7 @@ def create_app(
                     "demo",
                     "Demo workspace",
                     "admin",
-                    store,
+                    _demo_store(),
                     "demo",
                     "demo",
                 )
@@ -814,4 +821,18 @@ def create_app(
     return application
 
 
-app = create_app()
+_default_app: FastAPI | None = None
+_default_app_lock = RLock()
+
+
+def __getattr__(name: str) -> FastAPI | DemoStore:
+    """Keep the ASGI/legacy exports lazy so factory imports are side-effect free."""
+    if name == "store":
+        return _demo_store()
+    if name == "app":
+        global _default_app
+        with _default_app_lock:
+            if _default_app is None:
+                _default_app = create_app()
+            return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

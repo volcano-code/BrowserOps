@@ -46,6 +46,8 @@ disabling global host restrictions, and performs:
 - Ruff lint;
 - Pyright type checking;
 - OpsBench fixture validation, provider-free read-only evaluation, and journal replay;
+- fixture-only secure worker benchmarks at 1/2/4 workers, independent answer and
+  artifact verification, real cancellation and natural lease recovery after SIGKILL;
 - JavaScript syntax and captured workbench/security screenshots;
 - Python bytecode compilation.
 
@@ -57,6 +59,11 @@ Cloud CI verifies deterministic API behavior, data persistence, static analysis,
 fixture integrity, and the implemented Chromium namespace boundary on that runner.
 Round 8 includes raw browser network/file probes after route-hook bypass, positive
 unisolated browser controls, descriptor isolation, and parent-death tests.
+Round 9 adds per-commit runtime observations and real fault recovery measurements.
+The gate checks correctness and bounded completion; it does not enforce a speed
+threshold on hosted runners. Default P95/P99 values are maxima of only 12 measured
+samples per concurrency level, not production tail-latency guarantees. See
+[the measurement protocol](ROUND9.md) for exact boundaries and failure accounting.
 
 It does not prove:
 - GPU inference performance on RTX 5090 D;
@@ -68,9 +75,11 @@ It does not prove:
 
 Those require dedicated staging or local acceptance tests.
 
-The `browserops-round8-evidence` artifact retains JUnit, screenshots,
-`artifacts/isolation` kernel/browser facts, and provider-free evaluation results for
-seven days. Inspect artifacts and CodeQL for the same latest commit; preflight
+The `browserops-round9-evidence` artifact retains JUnit, screenshots,
+`artifacts/isolation` kernel/browser facts, provider-free evaluation results, and
+the runtime benchmark's reports, raw samples and whitelisted attempt evidence for
+seven days. Private benchmark databases/control state are not exported. Inspect
+artifacts and CodeQL for the same latest commit; preflight
 records the workflow commit/run ID and does not itself claim a launched browser.
 
 ## Release and artifact strategy

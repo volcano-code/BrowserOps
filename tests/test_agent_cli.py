@@ -58,3 +58,40 @@ def test_cli_replay_checks_terminal_hash_and_status(tmp_path, capsys) -> None:
     run["trace_sha256"] = "f" * 64
     write_json(tmp_path / "run.json", run)
     assert main(["replay", str(journal.path)]) == 2
+
+
+def test_benchmark_cli_rejects_model_provider_and_invalid_configuration(tmp_path) -> None:
+    with pytest.raises(SystemExit) as error:
+        parser().parse_args(["benchmark", "--provider", "compatible"])
+    assert error.value.code == 2
+    output = tmp_path / "never-created"
+    assert main([
+        "benchmark", "--concurrency", "2", "2", "--output", str(output)
+    ]) == 2
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(("status", "expected"), [("passed", 0), ("failed", 1)])
+def test_benchmark_cli_requires_passed_report_for_success(
+    tmp_path, monkeypatch, capsys, status, expected
+) -> None:
+    from browserops_agent.benchmarks import runner
+
+    output = tmp_path / "benchmark"
+    received = []
+
+    async def measured(destination, config):
+        received.append((destination, config))
+        return {"status": status}
+
+    monkeypatch.setattr(runner, "run_benchmark", measured)
+    assert main([
+        "benchmark", "--concurrency", "1", "2", "--samples-per-level", "6",
+        "--fault-repetitions", "2", "--output", str(output),
+    ]) == expected
+    destination, config = received[0]
+    assert destination == output
+    assert config.concurrency == (1, 2)
+    assert config.samples_per_level == 6
+    assert config.fault_repetitions == 2
+    assert json.loads(capsys.readouterr().out)["status"] == status

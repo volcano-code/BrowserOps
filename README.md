@@ -29,6 +29,7 @@ the read-only agent**.
 | Verification | Complete answer records grounded in observations; optional independent read-only database grading |
 | Evidence | Per-run event journal, run summary, browser/isolation reports, blocked requests, requested screenshots |
 | Evaluation | Executable read-only OpsBench suite, failure tests, adapter tests, real Chromium and kernel isolation tests |
+| Runtime measurements | Reproducible secure-worker batches, event-derived latency, verified-task throughput, real cancellation and supervisor-crash recovery |
 
 The fixture provider is a deterministic integration baseline, **not an LLM**. It
 plans from the typed goal and copies browser observations. Passing its evaluation
@@ -248,6 +249,21 @@ Ruff, Pyright, fixture checks, and CodeQL. Codespaces uses the checked-in devcon
 Evaluation evidence records the provider and actual outcomes; no success-rate claim
 should be detached from its suite, provider, code revision, and run artifacts.
 
+On a supported Linux isolation host, measure the actual secure worker path:
+
+```bash
+uv run python -m browserops_agent benchmark --output artifacts/runtime-benchmark
+```
+
+This fixture-only command runs fixed batches at 1, 2 and 4 workers, then measures
+real cancellation and recovery after killing a supervisor. It independently checks
+each successful answer and exports reports, raw samples and replayable evidence.
+The default 12 samples per concurrency level make P95 and P99 equal to the observed
+maximum; these measurements do not establish a production SLA or maximum capacity.
+See [Round 9](docs/ROUND9.md) for clocks, sample boundaries and credential-lifetime
+limitations after a hard kill. CI requires these acceptance checks but imposes no
+numeric speed threshold on a shared runner.
+
 The application policy and independent egress broker cover reviewed endpoints.
 The secure worker's separate kernel boundary is tested with direct browser
 requests after all application route hooks have been bypassed. GET alone does not
@@ -256,6 +272,7 @@ service/resource limits, operational controls and a deployment-specific threat r
 
 ## Project references
 
+- [Round 9 secure runtime benchmarks and real fault measurements](docs/ROUND9.md)
 - [Round 8 Chromium isolation and independent egress](docs/ROUND8.md)
 - [Round 7 immutable approvals and recoverable local operations](docs/ROUND7.md)
 - [Round 6 identity, roles, and workspace isolation](docs/ROUND6.md)

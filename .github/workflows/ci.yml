@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   python:
-    name: Python 3.12 · tests, kernel isolation, and agent evaluation
+    name: Python 3.12 · tests, isolation, evaluation, and runtime benchmarks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -64,13 +64,18 @@ jobs:
           for journal in artifacts/opsbench/*/events.jsonl; do
             uv run --no-sync python -m browserops_agent replay "$journal"
           done
+      - name: Measure secure worker batches and actual fault recovery
+        run: >-
+          uv run --no-sync python -m browserops_agent benchmark
+          --output artifacts/runtime-benchmark
+          --samples-per-level 12 --concurrency 1 2 4 --fault-repetitions 1
       - name: Compile Python packages
         run: uv run --no-sync python -m compileall -q packages scripts evals
       - name: Preserve reports and synthetic execution evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round8-evidence
+          name: browserops-round9-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
@@ -79,5 +84,9 @@ jobs:
             artifacts/isolation/**
             artifacts/opsbench/**
             !artifacts/opsbench/**/*.sqlite3*
+            artifacts/runtime-benchmark/report.json
+            artifacts/runtime-benchmark/report.md
+            artifacts/runtime-benchmark/samples.jsonl
+            artifacts/runtime-benchmark/evidence/**
           if-no-files-found: warn
           retention-days: 7

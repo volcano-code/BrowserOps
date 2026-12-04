@@ -1,14 +1,14 @@
-"""Credential injection is behind the real request guard, without starting Chromium."""
+"""Real session-to-broker credential boundary, without starting Chromium."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
+import httpx
 import pytest
-from playwright.async_api import Error as PlaywrightError
 
+from browserops_browser.egress import ReadOnlyEgressBroker
 from browserops_browser.session import ControlledBrowserSession
 
 ORIGIN_A = "https://alpha.example"
@@ -18,58 +18,34 @@ TOKEN_B = "bow_" + "B" * 43
 
 
 class RequestStub:
-    def __init__(self, url: str, method: str, headers: dict[str, str], events: list[str]):
+    def __init__(self, url: str, method: str):
         self.url, self.method = url, method
-        self._headers, self.events = headers, events
 
     @property
-    def headers(self) -> dict[str, str]:
-        self.events.append("headers_read")
-        return self._headers
-
-
-class ResponseStub:
-    def __init__(self, status: int, events: list[str]):
-        self.status, self.events = status, events
-
-    async def dispose(self) -> None:
-        self.events.append("disposed")
+    def headers(self):
+        raise AssertionError("the host broker must never consult page-controlled headers")
 
 
 class RouteStub:
-    def __init__(
-        self,
-        url: str,
-        *,
-        method: str = "GET",
-        headers: dict[str, str] | None = None,
-        status: int = 200,
-        failure: PlaywrightError | None = None,
-    ):
+    def __init__(self, url: str, *, method: str = "GET"):
         self.events: list[str] = []
-        self.request = RequestStub(url, method, headers or {}, self.events)
-        self.status, self.failure = status, failure
-        self.fetch_options: list[dict[str, Any]] = []
+        self.request = RequestStub(url, method)
         self.aborts: list[str] = []
+        self.responses: list[dict] = []
 
-    async def fetch(self, **kwargs):
-        self.events.append("fetch")
-        self.fetch_options.append(kwargs)
-        if self.failure:
-            raise self.failure
-        return ResponseStub(self.status, self.events)
+    async def fetch(self, **_kwargs):
+        raise AssertionError("Playwright's network path must never be used")
 
     async def abort(self, reason: str) -> None:
         self.events.append("abort")
         self.aborts.append(reason)
 
-    async def fulfill(self, *, response) -> None:
-        assert response.status == self.status
+    async def fulfill(self, **response) -> None:
         self.events.append("fulfill")
+        self.responses.append(response)
 
     async def continue_(self, **_kwargs):
-        self.events.append("continue")
-        raise AssertionError("unguarded redirect-capable network path must never be used")
+        raise AssertionError("Chromium's direct network path must never be used")
 
 
 def _session(tmp_path: Path) -> ControlledBrowserSession:
@@ -83,13 +59,50 @@ def _session(tmp_path: Path) -> ControlledBrowserSession:
     )
 
 
+async def _guard_with_real_broker(
+    session: ControlledBrowserSession,
+    route: RouteStub,
+    *,
+    status: int = 200,
+    failure: httpx.HTTPError | None = None,
+) -> list[httpx.Request]:
+    requests: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if failure is not None:
+            raise failure
+        return httpx.Response(
+            status,
+            content=b'{"status":"ok"}',
+            headers={
+                "content-type": "application/json",
+                "set-cookie": "host-session=not-for-browser",
+                "location": ORIGIN_B + "/danger",
+            },
+        )
+
+    async with ReadOnlyEgressBroker(
+        allowed_origins=set(session.allowed_origins),
+        origin_policies=session.origin_policies,
+        origin_headers=session._origin_headers,
+        transport=httpx.MockTransport(upstream),
+    ) as broker:
+        session._egress = broker
+        try:
+            await session._guard_request(route)
+        finally:
+            session._egress = None
+    return requests
+
+
 @pytest.mark.parametrize(
     ("url", "method"),
     [
         ("https://outside.example/crm/customers", "GET"),
         (ORIGIN_A + "/api/agent/runs", "GET"),
         (ORIGIN_A + "/api/auth/session", "GET"),
-        (ORIGIN_A + "/api/workspace", "GET"),  # The host handshake is not a browser capability.
+        (ORIGIN_A + "/api/workspace", "GET"),
         (ORIGIN_A + "/api/workspace/members", "GET"),
         (ORIGIN_A + "/approvals", "POST"),
         (ORIGIN_A + "/crm/customers", "DELETE"),
@@ -102,10 +115,10 @@ async def test_guard_denies_origin_endpoint_or_method_before_touching_credential
     method: str,
 ) -> None:
     session = _session(tmp_path)
-    route = RouteStub(url, method=method, headers={"Authorization": "page-controlled"})
-    await session._guard_request(route)
-    assert route.events == ["abort"]  # Even input headers were never consulted.
-    assert route.fetch_options == []
+    route = RouteStub(url, method=method)
+    requests = await _guard_with_real_broker(session, route)
+    assert route.events == ["abort"]
+    assert requests == []
     assert route.aborts == ["blockedbyclient"]
     audit = json.dumps(session.blocked_requests) + session.evidence_json()
     assert TOKEN_A not in audit and TOKEN_B not in audit
@@ -113,41 +126,26 @@ async def test_guard_denies_origin_endpoint_or_method_before_touching_credential
 
 @pytest.mark.parametrize(
     ("origin", "token", "workspace"),
-    [
-        (ORIGIN_A, TOKEN_A, "alpha"),
-        (ORIGIN_B, TOKEN_B, "beta"),
-    ],
+    [(ORIGIN_A, TOKEN_A, "alpha"), (ORIGIN_B, TOKEN_B, "beta")],
 )
-async def test_credential_is_scoped_to_exact_origin_and_overrides_page_headers(
-    tmp_path: Path,
-    origin: str,
-    token: str,
-    workspace: str,
+async def test_credential_is_scoped_to_exact_origin_and_ignores_page_headers(
+    tmp_path: Path, origin: str, token: str, workspace: str
 ) -> None:
     session = _session(tmp_path)
-    route = RouteStub(
-        origin + "/crm/customers/CUST-0005",
-        headers={
-            "Authorization": "page-controlled-auth",
-            "X-WORKSPACE-ID": "attacker-workspace",
-            "Cookie": "browserops-session=ambient-session",
-            "accept": "application/json",
-        },
-    )
-    await session._guard_request(route)
-    assert route.events == ["headers_read", "fetch", "fulfill", "disposed"]
-    assert len(route.fetch_options) == 1
-    options = route.fetch_options[0]
-    assert options["headers"] == {
-        "accept": "application/json",
-        "authorization": "Bearer " + token,
-        "x-workspace-id": workspace,
-    }
-    assert options["max_redirects"] == 0
-    assert options["max_retries"] == 0
+    route = RouteStub(origin + "/crm/customers/CUST-0005")
+    requests = await _guard_with_real_broker(session, route)
+    assert route.events == ["fulfill"]
+    assert len(requests) == 1
+    headers = requests[0].headers
+    assert headers["authorization"] == "Bearer " + token
+    assert headers["x-workspace-id"] == workspace
+    assert "cookie" not in headers
     assert route.aborts == []
+    assert route.responses[0]["body"] == b'{"status":"ok"}'
+    assert "set-cookie" not in route.responses[0]["headers"]
+    assert "location" not in route.responses[0]["headers"]
     other_token = TOKEN_B if token == TOKEN_A else TOKEN_A
-    assert other_token not in json.dumps(options)
+    assert other_token not in str(headers)
     assert token not in session.evidence_json() + json.dumps(session.blocked_requests)
 
 
@@ -159,31 +157,25 @@ async def test_allowed_origin_without_credential_never_borrows_another_origins_t
         tmp_path,
         origin_headers={ORIGIN_A: {"Authorization": "Bearer " + TOKEN_A}},
     )
-    route = RouteStub(
-        ORIGIN_B + "/health",
-        headers={
-            "authorization": "page-secret",
-            "x-workspace-id": "page-workspace",
-            "cookie": "ambient",
-        },
+    requests = await _guard_with_real_broker(session, RouteStub(ORIGIN_B + "/health"))
+    assert len(requests) == 1
+    assert all(
+        name not in requests[0].headers for name in ("authorization", "x-workspace-id", "cookie")
     )
-    await session._guard_request(route)
-    assert route.fetch_options[0]["headers"] == {}
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
 async def test_redirect_response_is_aborted_without_forwarding_credentials(
-    tmp_path: Path,
-    status: int,
+    tmp_path: Path, status: int
 ) -> None:
     session = _session(tmp_path)
-    route = RouteStub(ORIGIN_A + "/health", status=status)
-    await session._guard_request(route)
-    assert route.events == ["headers_read", "fetch", "abort", "disposed"]
-    assert len(route.fetch_options) == 1
-    assert route.fetch_options[0]["max_redirects"] == 0
+    route = RouteStub(ORIGIN_A + "/health")
+    requests = await _guard_with_real_broker(session, route, status=status)
+    assert route.events == ["abort"]
+    assert len(requests) == 1
+    assert str(requests[0].url) == ORIGIN_A + "/health"
     assert route.aborts == ["blockedbyclient"]
-    assert "redirect responses are blocked" in session.blocked_requests[0]["reason"]
+    assert session.blocked_requests[0]["reason"] == "egress_redirect_denied"
     assert TOKEN_A not in json.dumps(session.blocked_requests)
 
 
@@ -191,12 +183,23 @@ async def test_fetch_failure_has_no_unguarded_fallback_and_redacts_error_text(
     tmp_path: Path,
 ) -> None:
     session = _session(tmp_path)
-    route = RouteStub(ORIGIN_A + "/health", failure=PlaywrightError("secret: " + TOKEN_A))
-    await session._guard_request(route)
-    assert route.events == ["headers_read", "fetch", "abort"]
-    assert route.aborts == ["failed"]
+    route = RouteStub(ORIGIN_A + "/health")
+    requests = await _guard_with_real_broker(
+        session, route, failure=httpx.ConnectError("secret: " + TOKEN_A)
+    )
+    assert len(requests) == 1
+    assert route.events == ["abort"]
+    assert route.aborts == ["blockedbyclient"]
     assert TOKEN_A not in json.dumps(session.blocked_requests)
-    assert session.blocked_requests[0]["reason"] == "request fetch failed"
+    assert session.blocked_requests[0]["reason"] == "egress_unavailable"
+
+
+async def test_guard_without_running_broker_fails_closed(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    route = RouteStub(ORIGIN_A + "/health")
+    await session._guard_request(route)
+    assert route.aborts == ["blockedbyclient"]
+    assert session.blocked_requests[0]["reason"] == "egress_lifecycle_error"
 
 
 @pytest.mark.parametrize(
@@ -232,6 +235,5 @@ async def test_mutating_input_header_mapping_cannot_replace_trusted_identity(
     session = ControlledBrowserSession({ORIGIN_A}, tmp_path, origin_headers=mapping)
     headers["Authorization"] = "Bearer attacker"
     mapping[ORIGIN_A] = {"Authorization": "replacement"}
-    route = RouteStub(ORIGIN_A + "/health")
-    await session._guard_request(route)
-    assert route.fetch_options[0]["headers"]["authorization"] == "Bearer " + TOKEN_A
+    requests = await _guard_with_real_broker(session, RouteStub(ORIGIN_A + "/health"))
+    assert requests[0].headers["authorization"] == "Bearer " + TOKEN_A

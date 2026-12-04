@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from browserops_browser import ControlledBrowserSession
+from browserops_browser.sandbox import BrowserIsolationUnavailable
 
 from .contracts import AgentTask, RunLimits
 from .fixture import FixtureGateway
@@ -159,7 +160,11 @@ async def _execute(run: dict[str, Any], artifact_dir: Path, database_path: str) 
     )
     gateway = _gateway(run["provider"])
     async with ControlledBrowserSession(
-        {origin}, artifact_dir, origin_headers=origin_headers
+        {origin},
+        artifact_dir,
+        origin_headers=origin_headers,
+        isolation="bubblewrap" if security else "none",
+        protected_paths=[database_path, *(security or {}).get("protected_paths", [])],
     ) as session:
         result = await ReadOnlyAgent(gateway, limits).run(
             task,
@@ -213,6 +218,8 @@ async def _child_attempt(artifact_dir: Path, database_path: str) -> int:
         outcome = {"error_code": exc.code}
     except WorkspaceBindingError:
         outcome = {"error_code": "workspace_binding_failed"}
+    except BrowserIsolationUnavailable as exc:
+        outcome = {"error_code": exc.code}
     except Exception:
         outcome = {"error_code": "worker_execution_failed"}
     finally:
@@ -486,6 +493,10 @@ async def _process_one_run_async(
                 "workspace_id": context.id,
                 "data_binding": context.data_binding,
                 "service_token": service_token,
+                "protected_paths": [
+                    str(Path(identity.path).resolve().parent),
+                    str(context.database_path.parent),
+                ],
             }
         if (
             run["provider"] == "compatible"

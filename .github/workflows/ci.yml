@@ -15,9 +15,11 @@ concurrency:
 
 jobs:
   python:
-    name: Python 3.12 · tests, agent evaluation, and static checks
-    runs-on: ubuntu-latest
+    name: Python 3.12 · tests, kernel isolation, and agent evaluation
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      BROWSEROPS_REQUIRE_ISOLATION: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,9 +34,20 @@ jobs:
         run: uv python install 3.12
       - name: Install locked dependencies
         run: uv sync --locked --dev
+      - name: Install rootless isolation and the distribution AppArmor profile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles apparmor-utils
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          dpkg-query --show bubblewrap apparmor apparmor-profiles
+          sha256sum /etc/apparmor.d/bwrap-userns-restrict
+          sysctl kernel.apparmor_restrict_unprivileged_userns
       - name: Install Chromium for browser integration tests
         run: uv run --no-sync playwright install --with-deps chromium
-      - name: Unit, API, model protocol, and Chromium integration tests
+      - name: Require the real kernel isolation profile
+        run: uv run --no-sync python scripts/check_browser_isolation.py
+      - name: Unit, API, model protocol, kernel isolation, and Chromium tests
         run: uv run --no-sync pytest -q --junitxml=artifacts/pytest.xml
       - name: Ruff
         run: uv run --no-sync ruff check .
@@ -57,12 +70,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round7-evidence
+          name: browserops-round8-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
             artifacts/security-*.png
             artifacts/operations-*.png
+            artifacts/isolation/**
             artifacts/opsbench/**
             !artifacts/opsbench/**/*.sqlite3*
           if-no-files-found: warn

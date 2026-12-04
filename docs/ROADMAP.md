@@ -91,7 +91,7 @@ sandbox. CI outcomes must be checked against the actual code revision. See
 - [x] Separate human approval from explicitly authorized local execution, with current session and role checks under database locks.
 - [x] Commit local follow-up and operation receipt atomically; reconcile lost acknowledgements and unavailable/mismatched readback without repeating writes.
 - [x] Exercise approval/execution/recovery through HTTP and real Chromium acceptance tests.
-- [ ] Rootless isolated browser worker with independent network egress policy.
+- [x] Rootless Chromium isolation for secure workers with an independent host read broker and real kernel/browser acceptance (Round 8).
 - [ ] Connector-specific external write ledger, unknown-outcome verification, and safe retry semantics.
       The Round 7 local SQLite transaction does not extend to a remote CRM, and
       the Round 5 read-only recovery policy does not authorize retrying writes.
@@ -102,7 +102,8 @@ Round 6 authenticates the application APIs and read-only agent queue. Round 7 cl
 the separate human-controlled local approval/execution workflow. Neither introduces
 an autonomous agent write tool. See [Round 6](ROUND6.md) for identity and workspace
 isolation, and [Round 7](ROUND7.md) for the approved-operation contract and its local
-transaction boundary.
+transaction boundary. [Round 8](ROUND8.md) adds the separate Chromium kernel
+boundary; Python/Node and the independent grader remain trusted host processes.
 
 ## Phase 8 — broader evaluation and release
 
@@ -110,7 +111,8 @@ transaction boundary.
 - [ ] Preserve a truly unseen suite for live-model comparison; public fixture splits
       alone are not evidence of model generalization.
 - [ ] Compare the controlled agent with pinned Browser Use and deterministic baselines.
-- [ ] Add external-connector verification, more failure injection, and isolation tests.
+- [x] Add real kernel isolation, route-bypass Chromium probes, parent-death checks and broker failure injection.
+- [ ] Add external-connector verification and deployment-specific isolation/resource acceptance.
 - [ ] Durable evidence storage, access controls, retention, and audit export.
 - [ ] Deployable packaging, release validation, and operational monitoring.
 - [ ] Introduce a durable workflow engine only when measured recovery needs justify it.

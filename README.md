@@ -25,10 +25,10 @@ the read-only agent**.
 | Queue runtime | Local SQLite leases, fenced results, supervised attempt processes, bounded expired-attempt recovery |
 | Planning providers | Deterministic fixture provider; optional OpenAI-compatible Chat Completions adapter |
 | Tools | Customer lookup, customer filtering, ticket filtering, page observation, screenshots |
-| Browser controls | Fresh context, origin/path/query/method policy, approved filter controls, redirect and WebSocket blocking |
+| Browser controls | Mandatory rootless Chromium isolation for secure workers; independent host read broker, reviewed endpoint policy, redirect and WebSocket blocking |
 | Verification | Complete answer records grounded in observations; optional independent read-only database grading |
-| Evidence | Per-run event journal, run summary, browser evidence, blocked requests, requested screenshots |
-| Evaluation | Executable read-only OpsBench suite, failure tests, adapter tests, real Chromium integration tests |
+| Evidence | Per-run event journal, run summary, browser/isolation reports, blocked requests, requested screenshots |
+| Evaluation | Executable read-only OpsBench suite, failure tests, adapter tests, real Chromium and kernel isolation tests |
 
 The fixture provider is a deterministic integration baseline, **not an LLM**. It
 plans from the typed goal and copies browser observations. Passing its evaluation
@@ -39,7 +39,8 @@ external CRM connection, or paid-model validation is implied.
 ## Quick start: an independently checked run
 
 Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and a Linux/cloud
-environment for the isolated demo helper.
+environment for the synthetic demo helper. The authenticated worker also needs the
+[Round 8 Linux isolation prerequisites](docs/ROUND8.md#host-setup-and-preflight).
 
 ```bash
 uv sync --locked --dev
@@ -47,11 +48,12 @@ uv run playwright install --with-deps chromium
 uv run python -m browserops_agent demo --output artifacts/round3-demo
 ```
 
-The command starts an isolated synthetic demo and fresh database, uses the fixture
+The command starts a private synthetic demo server and fresh database, uses the fixture
 provider, and queries high-priority customers whose last contact was at least 14
 days before the fixture date, **2026-11-30**. It records the run and grades against
 the same database served to the browser. `verified` means this run passed the
-implemented checks; inspect `run.json` for the actual outcome.
+implemented checks; inspect `run.json` for the actual outcome. This direct demo
+uses the independent HTTP broker without the secure worker's kernel isolation.
 
 Use a new output directory for each run. Omitting `--output` selects a unique
 default directory. Existing run evidence is not overwritten.
@@ -135,6 +137,14 @@ refreshed results, cancellation, and activity timelines.
 The available controls follow the workspace role; every operation is checked again
 by the server.
 
+Secure workers require a supported Linux host, rootless bubblewrap and the
+Playwright Chromium bundle. Complete the [host setup](docs/ROUND8.md#host-setup-and-preflight)
+and verify the actual kernel profile before starting the worker:
+
+```bash
+uv run python scripts/check_browser_isolation.py
+```
+
 In a second terminal with the same environment, start a worker for that workspace:
 
 ```bash
@@ -154,6 +164,12 @@ user's current authority, obtains a short-lived read-only workspace capability, 
 verifies the served workspace/database binding before invoking the browser or model.
 Its independent grader reads that same workspace database. Worker capabilities are
 kept outside model tasks, browser JavaScript, command arguments, and artifacts.
+Chromium runs in separate user, PID, network, mount, IPC and UTS namespaces, without
+the workspace data or inherited credential environment. The host broker performs
+permitted HTTP reads and fulfills them over private CDP pipes. The Python agent,
+model gateway, Playwright driver and grader remain trusted host processes.
+An unavailable isolation profile fails the secure task with
+`browser_isolation_unavailable`; it never starts an unisolated replacement browser.
 
 | Role | Workspace permissions |
 |---|---|
@@ -171,8 +187,10 @@ transport validation and the database-binding handshake.
 The fixture provider remains the default. Compatible queue tasks require
 `BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1` in both API and worker environments and the
 model settings above. Calls may incur charges, including repeated requests after
-lease recovery. This runtime still uses multiple processes on one host; it is not a
-distributed scheduler or an OS/network security sandbox.
+lease recovery. This runtime still uses multiple processes on one host. Its browser
+isolation does not provide distributed scheduling, aggregate cgroup resource quotas,
+or isolation for the trusted Python/Node host. See [Round 8](docs/ROUND8.md) for the
+exact mounts, protected data paths, resource limits and remaining attack surface.
 
 See [Round 6](docs/ROUND6.md) for secure provisioning, sessions, role boundaries,
 revocation behavior, account administration, and a non-destructive Round 5 data import.
@@ -218,25 +236,27 @@ Use the workspace queue for authenticated runs. With a direct run, the supplied
 ## Validation and cloud development
 
 ```bash
-uv run pytest -q
+BROWSEROPS_REQUIRE_ISOLATION=1 uv run pytest -q
 uv run ruff check .
 uv run pyright
 uv run python evals/opsbench/validate_tasks.py
 uv run python -m browserops_agent eval --suite evals/opsbench/tasks.readonly.v1.json --output artifacts/opsbench --provider fixture
 ```
 
-GitHub is the source of truth. GitHub Actions runs tests, Chromium integration,
+GitHub is the source of truth. GitHub Actions runs tests, Chromium/kernel integration,
 Ruff, Pyright, fixture checks, and CodeQL. Codespaces uses the checked-in devcontainer.
 Evaluation evidence records the provider and actual outcomes; no success-rate claim
 should be detached from its suite, provider, code revision, and run artifacts.
 
-The browser policy is an application control for reviewed demo endpoints. It is
-not an OS/network sandbox, and GET alone does not prove that an arbitrary endpoint
-is read-only. Isolated workers and network egress enforcement are required before
-untrusted websites or production credentials are introduced.
+The application policy and independent egress broker cover reviewed endpoints.
+The secure worker's separate kernel boundary is tested with direct browser
+requests after all application route hooks have been bypassed. GET alone does not
+prove that an arbitrary endpoint is read-only. Production deployment still needs
+service/resource limits, operational controls and a deployment-specific threat review.
 
 ## Project references
 
+- [Round 8 Chromium isolation and independent egress](docs/ROUND8.md)
 - [Round 7 immutable approvals and recoverable local operations](docs/ROUND7.md)
 - [Round 6 identity, roles, and workspace isolation](docs/ROUND6.md)
 - [Round 5 durable task execution and upgrade guide](docs/ROUND5.md)

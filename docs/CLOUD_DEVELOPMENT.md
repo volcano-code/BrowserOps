@@ -25,15 +25,23 @@ The repository includes `.devcontainer/devcontainer.json`.
    to create an administrator and workspace. Set `BROWSEROPS_PUBLIC_ORIGIN` to the
    exact HTTPS origin of the forwarded private port 3100 and leave insecure HTTP off.
 5. Start `uv run python -m browserops_demo`, open that private HTTPS origin, and sign in.
-6. Start a worker with the same data directory and `--workspace WORKSPACE_ID`.
+6. Check the [Round 8 host requirements](ROUND8.md#host-setup-and-preflight) and run
+   `uv run python scripts/check_browser_isolation.py`. A nested container may deny
+   the required namespaces even when bubblewrap is installed. Use a supported Linux
+   runner for secure worker acceptance if preflight fails; there is no insecure fallback.
+7. On a supported host, start a worker with the same data directory and `--workspace WORKSPACE_ID`.
 
 Codespaces availability, machine types, and included usage depend on the user's GitHub plan and organization policy. If Codespaces is unavailable, GitHub Actions remains the cloud CI path.
 
 ## GitHub Actions
 
-The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It performs:
+The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It pins
+Ubuntu 24.04, installs the distribution's bubblewrap/AppArmor profile without
+disabling global host restrictions, and performs:
 
 - locked Python dependency installation;
+- real rootless kernel preflight and mandatory Chromium isolation tests with
+  `BROWSEROPS_REQUIRE_ISOLATION=1` (unavailable support fails instead of skipping);
 - pytest unit, identity, permission, isolation, worker, and real Chromium integration tests;
 - Ruff lint;
 - Pyright type checking;
@@ -45,17 +53,25 @@ CodeQL runs on pushes, pull requests, and a weekly schedule. Dependabot checks P
 
 ## What cloud CI can and cannot prove
 
-Cloud CI can verify deterministic API behavior, data persistence tests, static analysis, fixture integrity, and build-time checks.
+Cloud CI verifies deterministic API behavior, data persistence, static analysis,
+fixture integrity, and the implemented Chromium namespace boundary on that runner.
+Round 8 includes raw browser network/file probes after route-hook bypass, positive
+unisolated browser controls, descriptor isolation, and parent-death tests.
 
 It does not prove:
 - GPU inference performance on RTX 5090 D;
 - behavior against every external enterprise website;
-- production OAuth/SSO, MFA, or infrastructure isolation beyond the tested application workspace boundary;
+- production OAuth/SSO, MFA, or infrastructure isolation beyond the tested application and Chromium boundary;
 - safety of arbitrary websites or untrusted browser tasks;
 - model quality or paid-provider behavior;
-- production browser isolation unless the sandbox is exercised in CI.
+- aggregate cgroup memory/PID quotas or the configuration of a different production host.
 
 Those require dedicated staging or local acceptance tests.
+
+The `browserops-round8-evidence` artifact retains JUnit, screenshots,
+`artifacts/isolation` kernel/browser facts, and provider-free evaluation results for
+seven days. Inspect artifacts and CodeQL for the same latest commit; preflight
+records the workflow commit/run ID and does not itself claim a launched browser.
 
 ## Release and artifact strategy
 

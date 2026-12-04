@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   python:
-    name: Python 3.12 · tests, isolation, evaluation, and runtime benchmarks
+    name: Python 3.12 · tests, isolation, and evaluation
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -64,11 +64,6 @@ jobs:
           for journal in artifacts/opsbench/*/events.jsonl; do
             uv run --no-sync python -m browserops_agent replay "$journal"
           done
-      - name: Measure secure worker batches and actual fault recovery
-        run: >-
-          uv run --no-sync python -m browserops_agent benchmark
-          --output artifacts/runtime-benchmark
-          --samples-per-level 12 --concurrency 1 2 4 --fault-repetitions 1
       - name: Compile Python packages
         run: uv run --no-sync python -m compileall -q packages scripts evals
       - name: Preserve reports and synthetic execution evidence
@@ -84,6 +79,54 @@ jobs:
             artifacts/isolation/**
             artifacts/opsbench/**
             !artifacts/opsbench/**/*.sqlite3*
+          if-no-files-found: warn
+          retention-days: 7
+
+  runtime_benchmark:
+    name: Python 3.12 · secure runtime benchmarks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BROWSEROPS_REQUIRE_ISOLATION: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Install locked dependencies
+        run: uv sync --locked --dev
+      - name: Install rootless isolation and the distribution AppArmor profile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles apparmor-utils
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          dpkg-query --show bubblewrap apparmor apparmor-profiles
+          sha256sum /etc/apparmor.d/bwrap-userns-restrict
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+      - name: Install Chromium for runtime benchmarks
+        run: uv run --no-sync playwright install --with-deps chromium
+      - name: Require the real kernel isolation profile
+        run: uv run --no-sync python scripts/check_browser_isolation.py
+      - name: Measure secure worker batches and actual fault recovery
+        run: >-
+          uv run --no-sync python -m browserops_agent benchmark
+          --output artifacts/runtime-benchmark
+          --samples-per-level 12 --concurrency 1 2 4 --fault-repetitions 1
+          --total-timeout-seconds 600
+      - name: Preserve runtime reports and synthetic execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browserops-round9-runtime
+          path: |
             artifacts/runtime-benchmark/report.json
             artifacts/runtime-benchmark/report.md
             artifacts/runtime-benchmark/samples.jsonl

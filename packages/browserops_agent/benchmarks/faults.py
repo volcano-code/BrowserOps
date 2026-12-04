@@ -12,6 +12,7 @@ from typing import Any
 from browserops_agent.contracts import AgentTask
 from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.worker import WorkerSettings
+from browserops_browser.resources import resource_snapshot
 
 from .common import TERMINAL, BenchmarkFailure, wait_until
 from .evidence import export_attempt, verify_isolation, verify_success
@@ -82,6 +83,7 @@ async def run_fault_probe(
         "worker_settings": asdict(FAULT_SETTINGS),
         "measurements_seconds": {},
         "cleanup_observation": "tracked_pid_starttime_not_running_including_zombies",
+        "resources_before": resource_snapshot(),
     }
     loop = asyncio.get_running_loop()
     with BenchmarkWorkspace() as workspace:
@@ -285,6 +287,7 @@ async def run_fault_probe(
                     facts["passed"] = False
                     facts["cleanup_error"] = type(exc).__name__
                     facts.setdefault("error_code", "fault_cleanup_failed")
+            facts["resources_after_cleanup"] = resource_snapshot()
             if not facts["passed"]:
                 # Keep diagnostic evidence before deleting this private fixture.
                 # No incomplete journal or cleanup fallback can become a success.

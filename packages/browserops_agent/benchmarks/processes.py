@@ -191,28 +191,49 @@ class WorkerProcess:
             or grace_seconds <= 0
         ):
             raise ValueError("cleanup grace must be finite and positive")
-        self.observe_descendants()
+        errors = []
+
+        def observe() -> None:
+            try:
+                self.observe_descendants()
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+
+        def send(identity: ProcessIdentity, signum: int) -> None:
+            try:
+                _signal_identity(identity, signum)
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+
+        observe()
         if self.process.returncode is None:
-            _signal_identity(self.identity, signal.SIGTERM)
+            send(self.identity, signal.SIGTERM)
         try:
             await asyncio.wait_for(self.process.wait(), timeout=grace_seconds)
         except TimeoutError:
-            self.observe_descendants()
-            _signal_identity(self.identity, signal.SIGKILL)
+            observe()
+            send(self.identity, signal.SIGKILL)
             try:
                 await asyncio.wait_for(self.process.wait(), timeout=3)
             except TimeoutError:
-                raise RuntimeError("benchmark_cleanup_failed") from None
+                errors.append("supervisor_wait_timeout")
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+        except Exception as exc:
+            errors.append(type(exc).__name__)
         # Rootless Chromium runs in another session; do not assume killpg reaches
         # it. Verified pidfds prevent signals from following a recycled PID.
         remaining = [identity for identity in self.tracked if is_running(identity)]
         for identity in remaining:
-            _signal_identity(identity, signal.SIGKILL)
+            send(identity, signal.SIGKILL)
         deadline = asyncio.get_running_loop().time() + 3
         while any(is_running(identity) for identity in remaining):
             if asyncio.get_running_loop().time() >= deadline:
-                raise RuntimeError("benchmark_cleanup_failed")
+                errors.append("descendant_wait_timeout")
+                break
             await asyncio.sleep(0.02)
+        if errors:
+            raise RuntimeError("benchmark_cleanup_failed")
 
 
 async def start_worker(

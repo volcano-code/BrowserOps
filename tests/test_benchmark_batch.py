@@ -97,3 +97,54 @@ async def test_results_finishing_after_cutoff_do_not_enter_throughput(
     assert unfinished["observed_seconds"] is None
     assert unfinished["end_to_end_seconds"] is None
     assert unfinished["events"] == []
+
+
+async def test_load_cleanup_attempts_every_worker_and_retains_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    closed = []
+
+    class Workspace:
+        root = tmp_path / "private"
+        baseline_sha256 = "unchanged"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def business_sha256(self):
+            return self.baseline_sha256
+
+    class Worker:
+        def __init__(self, index):
+            self.index = index
+            self.tracked = set()
+
+        async def close(self):
+            closed.append(self.index)
+            if self.index == 1:
+                raise RuntimeError("one worker cleanup failed")
+
+    workers = [Worker(0), Worker(1)]
+
+    async def start(*_args):
+        return workers.pop(0)
+
+    async def batch(*_args, **_kwargs):
+        return {"passed": True, "samples": []}
+
+    monkeypatch.setattr(runner, "BenchmarkWorkspace", Workspace)
+    monkeypatch.setattr(runner, "start_worker", start)
+    monkeypatch.setattr(runner, "_batch", batch)
+    monkeypatch.setattr(runner, "resource_snapshot", lambda: {"status": "test"})
+    result = await runner._load_level(
+        2, runner.BenchmarkConfig(concurrency=(2,), samples_per_level=2), tmp_path / "output"
+    )
+    assert closed == [1, 0]
+    assert result["measured"]["passed"] is True
+    assert result["passed"] is False
+    assert result["error_code"] == "load_cleanup_failed"
+    assert result["cleanup"]["errors"] == ["RuntimeError"]
+    assert result["resources_after_cleanup"] == {"status": "test"}

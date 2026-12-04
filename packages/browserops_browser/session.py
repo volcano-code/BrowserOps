@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ from playwright.async_api import (
     async_playwright,
 )
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .actions import BrowserAction
 from .egress import BrokerError, ReadOnlyEgressBroker
@@ -32,7 +34,80 @@ from .policy import (
     normalize_origin,
     url_origin,
 )
+from .resources import resource_snapshot
 from .sandbox import BrowserIsolationUnavailable, BubblewrapBrowserLaunch
+
+
+def _startup_failure_diagnostics(
+    exc: BaseException, stage: str, browser: Browser | None
+) -> dict[str, object]:
+    """Capture fixed categories and resource counts without retaining error text."""
+    classes: tuple[tuple[type[BaseException], str, str], ...] = (
+        (asyncio.CancelledError, "CancelledError", "cancelled"),
+        (BrowserIsolationUnavailable, "BrowserIsolationUnavailable", "isolation"),
+        (PlaywrightTimeoutError, "PlaywrightTimeoutError", "timeout"),
+        (PlaywrightError, "PlaywrightError", "browser"),
+        (TimeoutError, "TimeoutError", "timeout"),
+        (BrokerError, "BrokerError", "broker"),
+        (OSError, "OSError", "os"),
+        (ValueError, "ValueError", "validation"),
+        (RuntimeError, "RuntimeError", "runtime"),
+    )
+    exception_type, category = "OtherException", "other"
+    for error_class, name, classification in classes:
+        if isinstance(exc, error_class):
+            exception_type, category = name, classification
+            break
+
+    # A launch PlaywrightError is intentionally wrapped in a stable isolation
+    # error. Its immediate context can still supply a fixed resource marker.
+    markers: set[str] = set()
+    for candidate in (exc, exc.__cause__ or exc.__context__):
+        if candidate is None:
+            continue
+        try:
+            message = str(candidate)[:65_536].casefold()
+        except Exception:
+            continue
+        if "pthread_create" in message or "failed to create thread" in message:
+            markers.add("thread_creation_failed")
+        if "resource temporarily unavailable" in message or "eagain" in message:
+            markers.add("resource_temporarily_unavailable")
+        if "too many open files" in message or "emfile" in message:
+            markers.add("too_many_open_files")
+        if any(value in message for value in ("out of memory", "oom-kill", "oom_kill")):
+            markers.add("out_of_memory")
+        if any(
+            value in message
+            for value in (
+                "target closed",
+                "target page, context or browser has been closed",
+                "browser has been closed",
+            )
+        ):
+            markers.add("target_closed")
+        if "page crashed" in message:
+            markers.add("page_crashed")
+        del message
+    connection_observed = True
+    try:
+        connected = browser.is_connected() if browser is not None else False
+    except Exception:
+        connected, connection_observed = False, False
+    try:
+        resources = resource_snapshot()
+    except Exception:
+        # Diagnostics must not mask the original startup failure or skip cleanup.
+        resources = {"status": "unavailable", "reason": "collection_failed"}
+    return {
+        "startup_stage": stage,
+        "exception_type": exception_type,
+        "exception_category": category,
+        "error_markers": sorted(markers),
+        "browser_connected": connected,
+        "browser_connection_observed": connection_observed,
+        "resource_snapshot": resources,
+    }
 
 
 @dataclass(frozen=True)
@@ -197,6 +272,7 @@ class ControlledBrowserSession:
         if self._playwright is not None or self._egress is not None:
             raise RuntimeError("browser session is already started")
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
+        startup_stage = "broker_start"
         try:
             self._egress = ReadOnlyEgressBroker(
                 allowed_origins=set(self.allowed_origins),
@@ -205,10 +281,12 @@ class ControlledBrowserSession:
                 timeout_ms=self.timeout_ms,
             )
             await self._egress.__aenter__()
+            startup_stage = "driver_start"
             self._playwright = await async_playwright().start()
             launch_path = self.executable_path
             launch_env: dict[str, str | float | bool] | None = None
             if self.isolation == "bubblewrap":
+                startup_stage = "profile_prepare"
                 self._sandbox = BubblewrapBrowserLaunch(
                     chromium_executable=launch_path or self._playwright.chromium.executable_path,
                     protected_paths=self._protected_paths,
@@ -217,6 +295,7 @@ class ControlledBrowserSession:
                 launch_path = self._sandbox.executable_path
                 launch_env = dict(self._sandbox.env)
                 self.isolation_report["profile"] = self._sandbox.evidence
+            startup_stage = "browser_launch"
             try:
                 self._browser = await self._playwright.chromium.launch(
                     headless=self.headless,
@@ -227,15 +306,23 @@ class ControlledBrowserSession:
                 if self.isolation == "bubblewrap":
                     raise BrowserIsolationUnavailable("chromium_launch_failed") from None
                 raise
+            # Enforced records a successful isolated launch. Setup can still fail
+            # below; only status=launched after the complete entry is ready proof.
             self.isolation_report.update(enforced=self.isolation == "bubblewrap", status="launched")
+            startup_stage = "context_create"
             self._context = await self._browser.new_context(
                 accept_downloads=False,
                 service_workers="block",
             )
+            startup_stage = "http_route_install"
             await self._context.route("**/*", self._guard_request)
+            startup_stage = "websocket_route_install"
             await self._context.route_web_socket("**/*", self._block_websocket)
+            startup_stage = "page_create"
             self.page = await self._context.new_page()
+            startup_stage = "page_timeout_configure"
             self.page.set_default_timeout(self.timeout_ms)
+            startup_stage = "isolation_report_write"
             self._save_isolation_report()
             return self
         except BaseException as exc:
@@ -246,6 +333,7 @@ class ControlledBrowserSession:
                     if isinstance(exc, BrowserIsolationUnavailable)
                     else "browser_session_start_failed"
                 ),
+                failure_diagnostics=_startup_failure_diagnostics(exc, startup_stage, self._browser),
             )
             try:
                 self._save_isolation_report()

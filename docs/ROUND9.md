@@ -63,7 +63,11 @@ is enqueued through the trusted queue API. This includes enqueue/claim overhead,
 queue waiting, attempt startup, kernel preflight, browser startup, fixture
 planning, browser reads, worker grading and durable completion. It excludes HTTP
 submission and UI latency. Controller regrading and evidence export occur after
-the batch timing window.
+the batch timing window. During polling, the controller also observes owned
+worker descendants at a target interval of 100 milliseconds. This observation
+work runs inside the timing window, so its overhead is included in batch makespan
+and throughput. Scheduling and short process lifetimes can leave descendants
+unobserved between checks.
 
 | Measurement | Source and meaning |
 |---|---|
@@ -146,6 +150,20 @@ versions, lockfile hash, Chromium binary hash, kernel, CPU/memory/cgroup informa
 worker settings, raw samples and fault facts. `report.md` is the readable summary;
 `samples.jsonl` contains both warmup and measured samples with their phase labels.
 
+Resource snapshots are recorded in the environment manifest, before each worker
+pool, before and after each warmup/measured batch, and after pool cleanup. The
+before/after batch snapshots are collected outside the performance window. These
+are point-in-time observations, not peak UID process/thread counts. Unavailable
+cgroup statistics mean unknown, not unlimited resources. Cleanup facts distinguish
+tracked descendants, those still running, observed zombies and cleanup errors;
+remaining running descendants or cleanup errors fail the load level.
+
+Browser startup failures record the startup stage, fixed exception categories,
+sanitized error markers, browser connection status and a resource snapshot.
+Raw exception text, credentials and environment values are not retained in those
+diagnostics. A resource-related marker alone does not identify the exhausted
+resource or establish an `RLIMIT_NPROC` cause.
+
 The exporter copies original bytes for a bounded whitelist of execution JSON,
 JSONL and requested screenshots. It records each exported file's size and SHA-256,
 rejects symlinks, nonregular files, oversized evidence and recognized service-token
@@ -171,12 +189,42 @@ The independent grader, broker and controller remain trusted host processes.
 
 ## Cloud gate and interpretation
 
-Cloud CI runs this benchmark after the complete pytest suite and OpsBench replay.
-It uploads the report, raw samples and whitelisted evidence in
-`browserops-round9-evidence`, along with the existing isolation and evaluation
-artifacts. The gate requires correctness, real isolation, evidence integrity,
-actual fault recovery and bounded completion. It intentionally has no numeric
-speed threshold on a shared hosted runner.
+Cloud CI schedules two independent jobs in parallel on separate fresh Ubuntu
+24.04 runners. Each job installs the locked dependencies, Chromium, bubblewrap
+and the distribution AppArmor profile, then requires the real kernel isolation
+preflight. The test/evaluation job runs the complete pytest suite, static checks,
+OpsBench evaluation and journal replay. The runtime job runs all benchmark levels
+and fault probes on its own runner; it does not wait for the test/evaluation job.
+
+The runtime job keeps the default profile: 1/2/4 workers, 12 measured tasks per
+level (36 total), 7 warmup tasks, one repetition of each fault probe, and a
+600-second total controller deadline. Both jobs must pass for Cloud CI to pass.
+The benchmark gate requires correctness, real isolation, evidence integrity,
+actual fault recovery and bounded completion. It has no numeric speed threshold
+on a shared hosted runner.
+
+The jobs preserve separate artifacts for seven days, including available partial
+reports when a job fails:
+
+| Artifact | Contents |
+|---|---|
+| `browserops-round9-evidence` | JUnit, workbench/security screenshots, isolation facts and OpsBench evaluation evidence |
+| `browserops-round9-runtime` | Runtime `report.json`, `report.md`, `samples.jsonl` and whitelisted attempt evidence |
+
+The runtime artifact does not include private workspace databases or control
+state.
+
+At commit [`2b8dca0`](https://github.com/volcano-code/BrowserOps/commit/2b8dca07209a32b4c2577d0f9f128f250f24ec6c),
+[push run 47332355399](https://github.com/volcano-code/BrowserOps/actions/runs/47332355399)
+passed all 811 tests and verified 12/12 measured tasks at each of one and two
+workers; the four-worker warmup had two verified and two failed tasks, so its
+measured batch and the fault probes did not run.
+The benchmark remained **failed**: its `browser_session_start_failed` records
+showed `enforced: true` after Chromium launch, but the subsequent context/route/page
+stage was unrecorded ([artifact 15841715037](https://github.com/volcano-code/BrowserOps/actions/runs/47332355399/artifacts/15841715037),
+subject to seven-day retention).
+Fresh-runner execution and the additional diagnostics provide the next controlled
+measurement; the cause, including any `RLIMIT_NPROC` explanation, remains unconfirmed.
 
 Inspect the artifact from the latest push commit and both CI and CodeQL results.
 A preflight report alone does not establish a launched browser, and a passing

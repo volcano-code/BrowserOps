@@ -428,3 +428,37 @@ async def test_wait_until_cancellation_and_predicate_errors_propagate() -> None:
 
     with pytest.raises(RuntimeError, match="observation failed"):
         await wait_until(invalid_observation, timeout_seconds=1, poll_seconds=0.01, code="timeout")
+
+
+async def test_cleanup_observation_or_signal_failure_does_not_skip_known_children(
+    monkeypatch,
+) -> None:
+    supervisor = processes.ProcessIdentity(41, 10)
+    first, second = processes.ProcessIdentity(42, 20), processes.ProcessIdentity(43, 30)
+    alive = {first, second}
+    signalled = []
+
+    async def waited():
+        return 0
+
+    process = SimpleNamespace(returncode=0, wait=waited)
+    owned = processes.WorkerProcess(process, supervisor, {first, second})
+
+    def broken_observation():
+        raise RuntimeError("proc scan failed")
+
+    def send(identity, signum):
+        signalled.append((identity, signum))
+        # A process may disappear even when a signalling call reports an error.
+        alive.discard(identity)
+        if identity == first:
+            raise RuntimeError("signal failed")
+        return True
+
+    monkeypatch.setattr(owned, "observe_descendants", broken_observation)
+    monkeypatch.setattr(processes, "is_running", lambda identity: identity in alive)
+    monkeypatch.setattr(processes, "_signal_identity", send)
+    with pytest.raises(RuntimeError, match="benchmark_cleanup_failed"):
+        await owned.close(grace_seconds=0.1)
+    assert set(signalled) == {(first, signal.SIGKILL), (second, signal.SIGKILL)}
+    assert not alive

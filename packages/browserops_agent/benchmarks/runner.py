@@ -22,13 +22,14 @@ from browserops_agent.contracts import AgentTask
 from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.trace import write_json
 from browserops_agent.worker import WorkerSettings
+from browserops_browser.resources import resource_snapshot
 from browserops_browser.sandbox import BrowserIsolationUnavailable, BubblewrapBrowserLaunch
 
 from .common import TERMINAL, BenchmarkFailure
 from .evidence import EvidenceError, export_attempt, verify_success
 from .faults import run_fault_probe
 from .metrics import queue_durations, summarize_batch
-from .processes import WorkerProcess, start_worker
+from .processes import WorkerProcess, is_running, process_identity, start_worker
 from .workspace import BenchmarkWorkspace
 
 LOAD_SETTINGS = WorkerSettings(
@@ -118,21 +119,12 @@ def environment_manifest() -> dict[str, Any]:
         memory_bytes = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (OSError, ValueError):
         memory_bytes = None
-    limits = {}
-    for name, path in (
-        ("cpu_max", "/sys/fs/cgroup/cpu.max"),
-        ("memory_max", "/sys/fs/cgroup/memory.max"),
-        ("pids_max", "/sys/fs/cgroup/pids.max"),
-    ):
-        try:
-            limits[name] = Path(path).read_text().strip()[:128]
-        except OSError:
-            limits[name] = None
     return {
         "git_commit": _git(["rev-parse", "HEAD"]),
         "git_dirty": bool(status) if status is not None else None,
         "github_sha": os.getenv("GITHUB_SHA"),
         "github_run_id": os.getenv("GITHUB_RUN_ID"),
+        "github_job": os.getenv("GITHUB_JOB"),
         "platform": platform.system(),
         "kernel": platform.release(),
         "machine": platform.machine(),
@@ -140,7 +132,7 @@ def environment_manifest() -> dict[str, Any]:
         "logical_cpus": os.cpu_count(),
         "affinity_cpus": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
         "physical_memory_bytes": memory_bytes,
-        "controller_cgroup_limits": limits,
+        "resources": resource_snapshot(),
         "packages": {
             name: importlib.metadata.version(name)
             for name in ("playwright", "httpx", "uvicorn", "fastapi")
@@ -163,8 +155,7 @@ async def _preflight(output: Path) -> dict[str, Any]:
 
 def _duration_fields(events: list[dict[str, Any]], status: str) -> dict[str, float]:
     if any(
-        not isinstance(event, dict)
-        or not {"kind", "attempt_count", "created_at"}.issubset(event)
+        not isinstance(event, dict) or not {"kind", "attempt_count", "created_at"}.issubset(event)
         for event in events
     ):
         raise BenchmarkFailure("load_event_sequence_invalid")
@@ -206,7 +197,9 @@ async def _batch(
     records: dict[str, dict[str, Any]] = {}
     event_snapshots: dict[str, list[dict[str, Any]]] = {}
     peak_running, error_code = 0, None
+    resources_before = resource_snapshot()
     start = loop.time()
+    next_process_observation = start
     for index in range(count):
         run_id = f"RUN-C{level}-{phase.upper()}-{index:04d}"
         task = benchmark_task(index, run_id.removeprefix("RUN-"))
@@ -234,8 +227,13 @@ async def _batch(
         if loop.time() >= deadline:
             error_code = "load_batch_timeout"
             break
+        if loop.time() >= next_process_observation:
+            for worker in workers:
+                worker.observe_descendants()
+            next_process_observation = loop.time() + 0.1
         await asyncio.sleep(config.poll_seconds)
     end = loop.time()
+    resources_after = resource_snapshot()
     samples = []
     for run_id, (task, submitted_at) in submitted.items():
         # Freeze the measurement population at the observation cutoff. Workers
@@ -301,6 +299,9 @@ async def _batch(
         "passed": bool(passed),
         "error_code": error_code,
         "peak_observed_running": peak_running,
+        "owned_process_observation_seconds": 0.1,
+        "resources_before": resources_before,
+        "resources_after": resources_after,
         "task_mix": dict(Counter(sample["task_kind"] for sample in samples)),
         "summary": summary,
         "samples": samples,
@@ -309,6 +310,13 @@ async def _batch(
 
 async def _load_level(level: int, config: BenchmarkConfig, output: Path) -> dict[str, Any]:
     workers: list[WorkerProcess] = []
+    result: dict[str, Any] = {
+        "concurrency": level,
+        "passed": False,
+        "warmup": None,
+        "measured": None,
+        "resources_before_workers": resource_snapshot(),
+    }
     with BenchmarkWorkspace() as workspace:
         if workspace.root.is_relative_to(output.resolve()):
             raise BenchmarkFailure("private_state_inside_output")
@@ -326,8 +334,9 @@ async def _load_level(level: int, config: BenchmarkConfig, output: Path) -> dict
                 phase="warmup",
                 output=output,
             )
+            result["warmup"] = warmup
             if not warmup["passed"]:
-                return {"concurrency": level, "passed": False, "warmup": warmup, "measured": None}
+                return result
             measured = await _batch(
                 workspace,
                 workers,
@@ -337,17 +346,33 @@ async def _load_level(level: int, config: BenchmarkConfig, output: Path) -> dict
                 phase="measured",
                 output=output,
             )
-            return {
-                "concurrency": level,
-                "passed": measured["passed"],
-                "warmup": warmup,
-                "measured": measured,
-                "business_state_unchanged": workspace.business_sha256()
-                == workspace.baseline_sha256,
-            }
+            result.update(
+                passed=measured["passed"],
+                measured=measured,
+                business_state_unchanged=workspace.business_sha256() == workspace.baseline_sha256,
+            )
+            return result
         finally:
+            cleanup_errors = []
             for worker in reversed(workers):
-                await worker.close()
+                try:
+                    await worker.close()
+                except Exception as exc:
+                    cleanup_errors.append(type(exc).__name__)
+            tracked = set().union(*(worker.tracked for worker in workers))
+            remaining = [process_identity(identity.pid) for identity in tracked]
+            result["cleanup"] = {
+                "tracked": len(tracked),
+                "tracked_still_running": sum(is_running(identity) for identity in tracked),
+                "tracked_zombies": sum(
+                    current is not None and current[0] in tracked and current[1] == "Z"
+                    for current in remaining
+                ),
+                "errors": cleanup_errors,
+            }
+            result["resources_after_cleanup"] = resource_snapshot()
+            if cleanup_errors or result["cleanup"]["tracked_still_running"]:
+                result.update(passed=False, error_code="load_cleanup_failed")
 
 
 def render_markdown(report: dict[str, Any]) -> str:

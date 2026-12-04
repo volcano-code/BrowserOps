@@ -35,21 +35,29 @@ Codespaces availability, machine types, and included usage depend on the user's 
 
 ## GitHub Actions
 
-The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It pins
-Ubuntu 24.04, installs the distribution's bubblewrap/AppArmor profile without
-disabling global host restrictions, and performs:
+The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It
+schedules two independent jobs in parallel, each on a separate fresh Ubuntu 24.04
+runner. Both install locked Python dependencies, Chromium and the distribution's
+bubblewrap/AppArmor profile without disabling global host restrictions. Both
+require the real rootless kernel preflight with `BROWSEROPS_REQUIRE_ISOLATION=1`;
+unavailable support fails the job.
 
-- locked Python dependency installation;
-- real rootless kernel preflight and mandatory Chromium isolation tests with
-  `BROWSEROPS_REQUIRE_ISOLATION=1` (unavailable support fails instead of skipping);
+The test/evaluation job performs:
+
 - pytest unit, identity, permission, isolation, worker, and real Chromium integration tests;
 - Ruff lint;
 - Pyright type checking;
 - OpsBench fixture validation, provider-free read-only evaluation, and journal replay;
-- fixture-only secure worker benchmarks at 1/2/4 workers, independent answer and
-  artifact verification, real cancellation and natural lease recovery after SIGKILL;
 - JavaScript syntax and captured workbench/security screenshots;
 - Python bytecode compilation.
+
+The independent runtime job runs fixture-only secure worker benchmarks at 1/2/4
+workers, with 12 measured tasks at each level (36 total), the default 7-task warmup
+allocation, one repetition of each fault probe and a 600-second total controller
+deadline. It checks independent answers and artifacts, real cancellation and
+natural lease recovery after SIGKILL. It does not depend on the test/evaluation
+job and runs the full profile on its own runner. A failure in either job fails
+Cloud CI; there is no numeric speed threshold or relaxed benchmark acceptance.
 
 CodeQL runs on pushes, pull requests, and a weekly schedule. Dependabot checks Python and GitHub Actions dependencies weekly.
 
@@ -65,6 +73,14 @@ threshold on hosted runners. Default P95/P99 values are maxima of only 12 measur
 samples per concurrency level, not production tail-latency guarantees. See
 [the measurement protocol](ROUND9.md) for exact boundaries and failure accounting.
 
+The benchmark records resource snapshots around worker pools and batches, plus
+cleanup counts and sanitized browser startup-stage diagnostics. Owned-process
+observations run at a target interval of 100 milliseconds inside the measurement
+window, so their overhead is included. Resource snapshots do not establish peak
+UID process/thread counts, and missing cgroup statistics do not mean unlimited
+resources. These diagnostics support investigation; they do not by themselves
+confirm a resource-limit explanation for a failed run.
+
 It does not prove:
 - GPU inference performance on RTX 5090 D;
 - behavior against every external enterprise website;
@@ -75,12 +91,19 @@ It does not prove:
 
 Those require dedicated staging or local acceptance tests.
 
-The `browserops-round9-evidence` artifact retains JUnit, screenshots,
-`artifacts/isolation` kernel/browser facts, provider-free evaluation results, and
-the runtime benchmark's reports, raw samples and whitelisted attempt evidence for
-seven days. Private benchmark databases/control state are not exported. Inspect
-artifacts and CodeQL for the same latest commit; preflight
-records the workflow commit/run ID and does not itself claim a launched browser.
+The jobs retain two separate artifacts for seven days, preserving available
+reports even when execution fails:
+
+| Artifact | Contents |
+|---|---|
+| `browserops-round9-evidence` | JUnit, screenshots, `artifacts/isolation` kernel/browser facts and provider-free evaluation results |
+| `browserops-round9-runtime` | Runtime benchmark reports, raw samples and whitelisted attempt evidence |
+
+Private benchmark databases/control state are not exported. Inspect both jobs,
+their artifacts and CodeQL for the same latest commit; preflight records the
+workflow commit/run ID and does not itself claim a launched browser. A fresh
+runtime runner keeps preceding test/evaluation activity outside the benchmark
+job; it does not by itself identify the cause of a previous benchmark failure.
 
 ## Release and artifact strategy
 

@@ -22,6 +22,7 @@ from browserops_agent.contracts import AgentTask
 from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.trace import write_json
 from browserops_agent.worker import WorkerSettings
+from browserops_browser.executable import resolve_chromium_executable
 from browserops_browser.resources import resource_snapshot
 from browserops_browser.sandbox import BrowserIsolationUnavailable, BubblewrapBrowserLaunch
 
@@ -143,13 +144,20 @@ def environment_manifest() -> dict[str, Any]:
 
 async def _preflight(output: Path) -> dict[str, Any]:
     async with async_playwright() as playwright:
-        executable = (
-            os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE") or playwright.chromium.executable_path
+        executable = resolve_chromium_executable(
+            playwright.chromium.executable_path,
+            explicit_path=os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE"),
         )
     with BubblewrapBrowserLaunch(executable, protected_paths=[Path.cwd(), output]) as launch:
         report = launch.evidence
     with Path(executable).open("rb") as stream:
         report["browser_binary_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    report["browser_binary_name"] = Path(executable).name
+    report["browser_selection"] = (
+        "explicit_override"
+        if os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE")
+        else "playwright_headless_shell"
+    )
     return report
 
 

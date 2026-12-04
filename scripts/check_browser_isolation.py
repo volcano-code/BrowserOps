@@ -11,6 +11,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
+from browserops_browser.executable import resolve_chromium_executable
 from browserops_browser.sandbox import BrowserIsolationUnavailable, BubblewrapBrowserLaunch
 
 
@@ -26,9 +27,11 @@ async def check(output: Path) -> int:
     launch = None
     try:
         async with async_playwright() as playwright:
-            executable = (
-                os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE") or playwright.chromium.executable_path
+            executable = resolve_chromium_executable(
+                playwright.chromium.executable_path,
+                explicit_path=os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE"),
             )
+        report["browser_binary_name"] = Path(executable).name
         launch = BubblewrapBrowserLaunch(executable, protected_paths=[Path.cwd(), output.parent])
         launch.prepare()
         report.update(status="passed", profile=launch.evidence)

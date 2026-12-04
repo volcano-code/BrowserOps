@@ -90,6 +90,29 @@ the enforced boundary is the outer bubblewrap profile. The CDP implementation,
 trusted driver, browser binaries and Linux kernel remain part of the attack surface.
 This is not a VM or a claim of safety against every native browser or kernel exploit.
 
+## Chromium binary selection
+
+Default isolated headless sessions resolve the `chromium-headless-shell` entry
+from the currently installed Playwright driver's browser registry. This follows
+Playwright's native headless browser selection. The public
+`playwright.chromium.executable_path` identifies the regular Chromium bundle;
+passing it explicitly to a headless launch previously selected regular Chromium.
+Headed sessions retain the regular Chromium selection. An explicit
+`executable_path` or `BROWSEROPS_CHROMIUM_EXECUTABLE` still takes precedence and
+must satisfy the same ELF, bundle and protected-path checks.
+
+The adapter consults the installed driver's registry through its bundled Node
+runtime. It does not install a browser, search other cache revisions or fall back
+to another binary when the selected entry or executable is missing. Such a failure
+ends secure startup with `browser_isolation_unavailable`. The registry is an
+internal Playwright interface, so the adapter and its tests must be reviewed when
+the locked Playwright dependency is updated. Isolation preflight and the benchmark
+binary hash use the same selector as the actual headless attempts.
+
+The binary-selection correction leaves the bubblewrap profile, resource limits
+and required namespace checks unchanged. Its effect on the four-worker benchmark
+requires a new cloud measurement; see [Round 9](ROUND9.md#recorded-cloud-investigations).
+
 ## Independent egress policy
 
 `browserops_browser.egress.ReadOnlyEgressBroker` accepts only a URL and method. It
@@ -165,6 +188,10 @@ uv sync --locked --dev
 uv run playwright install --with-deps chromium
 uv run python scripts/check_browser_isolation.py
 ```
+
+The standard `playwright install --with-deps chromium` command installs both the
+regular Chromium bundle and its headless shell. The latter is required for the
+default isolated headless path; no additional CI installer option is needed.
 
 This loads the packaged bubblewrap-specific profile. It does not disable AppArmor,
 change global user-namespace restriction settings, make bubblewrap setuid, run the

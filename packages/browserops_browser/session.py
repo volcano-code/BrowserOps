@@ -27,6 +27,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from .actions import BrowserAction
 from .egress import BrokerError, ReadOnlyEgressBroker
+from .executable import resolve_chromium_executable
 from .policy import (
     DEMO_READ_ONLY_POLICY,
     NavigationBlocked,
@@ -286,9 +287,16 @@ class ControlledBrowserSession:
             launch_path = self.executable_path
             launch_env: dict[str, str | float | bool] | None = None
             if self.isolation == "bubblewrap":
+                startup_stage = "browser_executable_resolve"
+                browser_executable = await asyncio.to_thread(
+                    resolve_chromium_executable,
+                    self._playwright.chromium.executable_path,
+                    headless=self.headless,
+                    explicit_path=launch_path,
+                )
                 startup_stage = "profile_prepare"
                 self._sandbox = BubblewrapBrowserLaunch(
-                    chromium_executable=launch_path or self._playwright.chromium.executable_path,
+                    chromium_executable=browser_executable,
                     protected_paths=self._protected_paths,
                 )
                 self._sandbox.prepare()

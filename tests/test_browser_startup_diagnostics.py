@@ -63,11 +63,14 @@ def _harness(
     monkeypatch.setattr(session_module, "ReadOnlyEgressBroker", lambda **_: broker)
     monkeypatch.setattr(session_module, "async_playwright", lambda: manager)
     monkeypatch.setattr(session_module, "BubblewrapBrowserLaunch", lambda **_: profile)
+    resolver = Mock(return_value="/synthetic/chrome-headless-shell")
+    monkeypatch.setattr(session_module, "resolve_chromium_executable", resolver)
     monkeypatch.setattr(session_module, "resource_snapshot", snapshot)
     session = ControlledBrowserSession({"http://127.0.0.1"}, tmp_path, isolation="bubblewrap")
     stages = {
         "broker_start": broker.__aenter__,
         "driver_start": manager.start,
+        "browser_executable_resolve": resolver,
         "profile_prepare": profile.prepare,
         "browser_launch": driver.chromium.launch,
         "context_create": browser.new_context,
@@ -88,6 +91,7 @@ def _report(directory: Path) -> dict[str, Any]:
     [
         "broker_start",
         "driver_start",
+        "browser_executable_resolve",
         "profile_prepare",
         "browser_launch",
         "context_create",
@@ -246,4 +250,15 @@ async def test_success_keeps_launch_configuration_and_does_not_collect_failure_s
             headless=True,
             executable_path="/synthetic/chromium-launcher",
             env={"PATH": "/usr/bin:/bin"},
+        )
+
+
+async def test_session_passes_explicit_environment_override_to_binary_selector(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("BROWSEROPS_CHROMIUM_EXECUTABLE", "/configured/browser")
+    session, harness, _ = _harness(monkeypatch, tmp_path)
+    async with session:
+        harness["stages"]["browser_executable_resolve"].assert_called_once_with(
+            "/synthetic/chrome", headless=True, explicit_path="/configured/browser"
         )

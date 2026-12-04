@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import math
+from contextlib import asynccontextmanager
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
@@ -508,3 +510,59 @@ async def test_cancellation_propagates_after_persisting_an_interrupted_partial_r
     assert "finished_at" in report and len(report["load_levels"]) == 1
     assert len(_read_samples(output)) == 3
     controlled_runtime.fault.assert_not_awaited()
+
+
+@pytest.mark.parametrize("entrypoint", ["benchmark", "kernel"])
+async def test_preflight_checks_and_hashes_the_resolved_headless_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entrypoint: str
+) -> None:
+    from scripts import check_browser_isolation
+
+    selected = tmp_path / "chrome-headless-shell"
+    selected.write_bytes(b"exact selected browser bytes")
+    regular = tmp_path / "regular-chromium"
+    regular.write_bytes(b"different browser bytes")
+    checked = []
+
+    @asynccontextmanager
+    async def playwright():
+        yield SimpleNamespace(chromium=SimpleNamespace(executable_path=str(regular)))
+
+    def resolve(default_path, *, explicit_path=None):
+        assert default_path == str(regular)
+        assert explicit_path is None
+        return str(selected)
+
+    class Launch:
+        evidence = {"prepared": True}
+
+        def __init__(self, executable, **_kwargs):
+            checked.append(executable)
+
+        def prepare(self):
+            return self
+
+        def close(self):
+            return None
+
+        def __enter__(self):
+            return self.prepare()
+
+        def __exit__(self, *_args):
+            self.close()
+
+    target = runner if entrypoint == "benchmark" else check_browser_isolation
+    monkeypatch.delenv("BROWSEROPS_CHROMIUM_EXECUTABLE", raising=False)
+    monkeypatch.setattr(target, "async_playwright", playwright)
+    monkeypatch.setattr(target, "resolve_chromium_executable", resolve)
+    monkeypatch.setattr(target, "BubblewrapBrowserLaunch", Launch)
+    if entrypoint == "benchmark":
+        report = await runner._preflight(tmp_path / "output")
+        assert report["browser_binary_sha256"] == hashlib.sha256(selected.read_bytes()).hexdigest()
+        assert report["browser_selection"] == "playwright_headless_shell"
+    else:
+        output = tmp_path / "preflight.json"
+        assert await check_browser_isolation.check(output) == 0
+        report = json.loads(output.read_text())
+    assert checked == [str(selected)]
+    assert report["browser_binary_name"] == selected.name

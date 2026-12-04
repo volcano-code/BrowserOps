@@ -42,6 +42,14 @@ bubblewrap/AppArmor profile without disabling global host restrictions. Both
 require the real rootless kernel preflight with `BROWSEROPS_REQUIRE_ISOLATION=1`;
 unavailable support fails the job.
 
+The existing Playwright Chromium installation supplies both regular Chromium and
+the headless shell. Default isolated headless attempts and preflight select the
+headless shell from the currently installed driver's registry; an explicit
+`BROWSEROPS_CHROMIUM_EXECUTABLE` remains supported. Missing selected binaries fail
+closed, without another cache revision or an unisolated fallback. Review the
+internal registry adapter when updating Playwright; see
+[the binary-selection contract](ROUND8.md#chromium-binary-selection).
+
 The test/evaluation job performs:
 
 - pytest unit, identity, permission, isolation, worker, and real Chromium integration tests;
@@ -103,7 +111,13 @@ Private benchmark databases/control state are not exported. Inspect both jobs,
 their artifacts and CodeQL for the same latest commit; preflight records the
 workflow commit/run ID and does not itself claim a launched browser. A fresh
 runtime runner keeps preceding test/evaluation activity outside the benchmark
-job; it does not by itself identify the cause of a previous benchmark failure.
+job. The fresh-runner investigation still reproduced a four-worker warmup failure
+and produced strong thread/resource-pressure evidence under the existing 512
+`RLIMIT_NPROC` budget, without directly logging the kernel's rejection cause.
+The headless-shell selection correction keeps that limit and the full benchmark
+profile unchanged; its cloud acceptance remains pending. See the
+[recorded investigation](ROUND9.md#recorded-cloud-investigations) for the failed
+run and the diagnostic limits.
 
 ## Release and artifact strategy
 

@@ -14,6 +14,13 @@ Use the supported Linux host and Chromium/bubblewrap setup from
 must be available. A missing isolation prerequisite fails the command; there is
 no unisolated fallback.
 
+Default isolated headless attempts select the current installed Playwright
+registry's headless shell, matching Playwright's native headless launch. An explicit
+`BROWSEROPS_CHROMIUM_EXECUTABLE` remains supported. Preflight resolves and hashes
+the same selected binary; the adapter fails closed if it is missing rather than
+selecting another cached revision. See [binary selection](ROUND8.md#chromium-binary-selection)
+for the installation and dependency-upgrade contract.
+
 ```bash
 uv sync --locked --dev
 uv run python scripts/check_browser_isolation.py
@@ -214,6 +221,8 @@ reports when a job fails:
 The runtime artifact does not include private workspace databases or control
 state.
 
+### Recorded cloud investigations
+
 At commit [`2b8dca0`](https://github.com/volcano-code/BrowserOps/commit/2b8dca07209a32b4c2577d0f9f128f250f24ec6c),
 [push run 47332355399](https://github.com/volcano-code/BrowserOps/actions/runs/47332355399)
 passed all 811 tests and verified 12/12 measured tasks at each of one and two
@@ -223,8 +232,39 @@ The benchmark remained **failed**: its `browser_session_start_failed` records
 showed `enforced: true` after Chromium launch, but the subsequent context/route/page
 stage was unrecorded ([artifact 15841715037](https://github.com/volcano-code/BrowserOps/actions/runs/47332355399/artifacts/15841715037),
 subject to seven-day retention).
-Fresh-runner execution and the additional diagnostics provide the next controlled
-measurement; the cause, including any `RLIMIT_NPROC` explanation, remains unconfirmed.
+That run did not identify the failure cause, so the next comparison used a fresh
+runtime job and additional startup/resource diagnostics.
+
+The fresh-runner attempt at commit
+[`2b4c431`](https://github.com/volcano-code/BrowserOps/commit/2b4c431a102aa61c39f92e9ef207d084b55ba08a),
+[run 47334672561](https://github.com/volcano-code/BrowserOps/actions/runs/47334672561),
+also **failed**: one and two workers each verified 12/12 measured tasks, while the
+four-worker warmup verified two tasks and failed two at `page_create`, leaving its
+measured batch and fault probes unexecuted. The diagnostics in
+[artifact 15841392168](https://github.com/volcano-code/BrowserOps/actions/runs/47334672561/artifacts/15841392168)
+(seven-day retention) recorded:
+
+| Observation | Recorded value |
+|---|---|
+| Failed attempt `RUN-C4-WARMUP-0003` | `thread_creation_failed`, `resource_temporarily_unavailable`, `target_closed` |
+| Current visible cgroup | `pids.peak = 522`, `pids.max = 17436`, `pids.events.max = 0` |
+| Same-UID baseline before the four-worker pool | 9 visible processes, 50 threads |
+| One- and two-worker cleanup | Zero tracked processes still running, zero observed tracked zombies, zero cleanup errors |
+| Browser resource profile | `RLIMIT_NPROC = 512`, unchanged |
+
+Together these observations strongly support pressure under the browser's
+512 `RLIMIT_NPROC` budget, while the visible cgroup recorded no PID-limit hit.
+They do not include a direct kernel rejection trace: the cumulative cgroup peak
+and sampled same-UID thread counts cover different populations and times, so the
+exact kernel cause remains qualified. The fresh-runner reproduction and cleanup
+observations do not support attributing this failure solely to earlier test-suite
+or worker leftovers.
+
+The next correction selects Playwright's native headless-shell binary instead of
+explicitly passing its public regular-Chromium executable path. It preserves the
+512 limit, 1/2/4 concurrency, sample counts, deadlines and all acceptance checks;
+the explicit browser override remains available. No passing four-worker or fault
+result is claimed for that correction until a new cloud run completes.
 
 Inspect the artifact from the latest push commit and both CI and CodeQL results.
 A preflight report alone does not establish a launched browser, and a passing

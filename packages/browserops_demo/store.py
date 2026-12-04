@@ -369,4 +369,20 @@ class DemoStore(AgentQueueStore, ApprovedOperationStore):
             )
 
 
-store = DemoStore()
+_default_store: DemoStore | None = None
+_default_store_lock = RLock()
+
+
+def get_default_store() -> DemoStore:
+    """Open the legacy demo database only when it is explicitly requested."""
+    global _default_store
+    with _default_store_lock:
+        if _default_store is None:
+            _default_store = DemoStore()
+        return _default_store
+
+
+def __getattr__(name: str) -> DemoStore:
+    if name == "store":
+        return get_default_store()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -35,19 +35,37 @@ Codespaces availability, machine types, and included usage depend on the user's 
 
 ## GitHub Actions
 
-The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It pins
-Ubuntu 24.04, installs the distribution's bubblewrap/AppArmor profile without
-disabling global host restrictions, and performs:
+The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It
+schedules two independent jobs in parallel, each on a separate fresh Ubuntu 24.04
+runner. Both install locked Python dependencies, Chromium and the distribution's
+bubblewrap/AppArmor profile without disabling global host restrictions. Both
+require the real rootless kernel preflight with `BROWSEROPS_REQUIRE_ISOLATION=1`;
+unavailable support fails the job.
 
-- locked Python dependency installation;
-- real rootless kernel preflight and mandatory Chromium isolation tests with
-  `BROWSEROPS_REQUIRE_ISOLATION=1` (unavailable support fails instead of skipping);
+The existing Playwright Chromium installation supplies both regular Chromium and
+the headless shell. Default isolated headless attempts and preflight select the
+headless shell from the currently installed driver's registry; an explicit
+`BROWSEROPS_CHROMIUM_EXECUTABLE` remains supported. Missing selected binaries fail
+closed, without another cache revision or an unisolated fallback. Review the
+internal registry adapter when updating Playwright; see
+[the binary-selection contract](ROUND8.md#chromium-binary-selection).
+
+The test/evaluation job performs:
+
 - pytest unit, identity, permission, isolation, worker, and real Chromium integration tests;
 - Ruff lint;
 - Pyright type checking;
 - OpsBench fixture validation, provider-free read-only evaluation, and journal replay;
 - JavaScript syntax and captured workbench/security screenshots;
 - Python bytecode compilation.
+
+The independent runtime job runs fixture-only secure worker benchmarks at 1/2/4
+workers, with 12 measured tasks at each level (36 total), the default 7-task warmup
+allocation, one repetition of each fault probe and a 600-second total controller
+deadline. It checks independent answers and artifacts, real cancellation and
+natural lease recovery after SIGKILL. It does not depend on the test/evaluation
+job and runs the full profile on its own runner. A failure in either job fails
+Cloud CI; there is no numeric speed threshold or relaxed benchmark acceptance.
 
 CodeQL runs on pushes, pull requests, and a weekly schedule. Dependabot checks Python and GitHub Actions dependencies weekly.
 
@@ -57,6 +75,19 @@ Cloud CI verifies deterministic API behavior, data persistence, static analysis,
 fixture integrity, and the implemented Chromium namespace boundary on that runner.
 Round 8 includes raw browser network/file probes after route-hook bypass, positive
 unisolated browser controls, descriptor isolation, and parent-death tests.
+Round 9 adds per-commit runtime observations and real fault recovery measurements.
+The gate checks correctness and bounded completion; it does not enforce a speed
+threshold on hosted runners. Default P95/P99 values are maxima of only 12 measured
+samples per concurrency level, not production tail-latency guarantees. See
+[the measurement protocol](ROUND9.md) for exact boundaries and failure accounting.
+
+The benchmark records resource snapshots around worker pools and batches, plus
+cleanup counts and sanitized browser startup-stage diagnostics. Owned-process
+observations run at a target interval of 100 milliseconds inside the measurement
+window, so their overhead is included. Resource snapshots do not establish peak
+UID process/thread counts, and missing cgroup statistics do not mean unlimited
+resources. These diagnostics support investigation; they do not by themselves
+confirm a resource-limit explanation for a failed run.
 
 It does not prove:
 - GPU inference performance on RTX 5090 D;
@@ -68,10 +99,25 @@ It does not prove:
 
 Those require dedicated staging or local acceptance tests.
 
-The `browserops-round8-evidence` artifact retains JUnit, screenshots,
-`artifacts/isolation` kernel/browser facts, and provider-free evaluation results for
-seven days. Inspect artifacts and CodeQL for the same latest commit; preflight
-records the workflow commit/run ID and does not itself claim a launched browser.
+The jobs retain two separate artifacts for seven days, preserving available
+reports even when execution fails:
+
+| Artifact | Contents |
+|---|---|
+| `browserops-round9-evidence` | JUnit, screenshots, `artifacts/isolation` kernel/browser facts and provider-free evaluation results |
+| `browserops-round9-runtime` | Runtime benchmark reports, raw samples and whitelisted attempt evidence |
+
+Private benchmark databases/control state are not exported. Inspect both jobs,
+their artifacts and CodeQL for the same latest commit; preflight records the
+workflow commit/run ID and does not itself claim a launched browser. A fresh
+runtime runner keeps preceding test/evaluation activity outside the benchmark
+job. The fresh-runner investigation still reproduced a four-worker warmup failure
+and produced strong thread/resource-pressure evidence under the existing 512
+`RLIMIT_NPROC` budget, without directly logging the kernel's rejection cause.
+The headless-shell selection correction keeps that limit and the full benchmark
+profile unchanged; its cloud acceptance remains pending. See the
+[recorded investigation](ROUND9.md#recorded-cloud-investigations) for the failed
+run and the diagnostic limits.
 
 ## Release and artifact strategy
 

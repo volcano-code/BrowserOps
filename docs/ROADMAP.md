@@ -87,16 +87,22 @@ sandbox. CI outcomes must be checked against the actual code revision. See
 - [x] Workspace membership administration, security events, and safe legacy-data copy/import.
 - [x] Session, role, cross-workspace, capability, revocation, and real workbench acceptance tests.
 - [ ] Federated OIDC/SSO, MFA, and production account recovery.
-- [ ] Bind approvals to immutable operation payloads and relevant user authority.
+- [x] Bind local CRM approvals to immutable payloads, customer snapshots, expiry, and revocable user authority (Round 7).
+- [x] Separate human approval from explicitly authorized local execution, with current session and role checks under database locks.
+- [x] Commit local follow-up and operation receipt atomically; reconcile lost acknowledgements and unavailable/mismatched readback without repeating writes.
+- [x] Exercise approval/execution/recovery through HTTP and real Chromium acceptance tests.
 - [ ] Rootless isolated browser worker with independent network egress policy.
-- [ ] Durable write-operation ledger, unknown-outcome verification, and safe retry semantics.
-      The Round 5 read-only recovery policy does not authorize retrying writes.
+- [ ] Connector-specific external write ledger, unknown-outcome verification, and safe retry semantics.
+      The Round 7 local SQLite transaction does not extend to a remote CRM, and
+      the Round 5 read-only recovery policy does not authorize retrying writes.
 - [ ] Enable a narrow approved-write agent path only after those gates are enforced.
 - [ ] PostgreSQL and migrations when shared deployment requires them.
 
-Round 6 authenticates the existing application APIs and read-only agent queue. It
-does not yet introduce an autonomous approved-write tool. See [Round 6](ROUND6.md)
-for the exact role policy and limits of host-local isolation.
+Round 6 authenticates the application APIs and read-only agent queue. Round 7 closes
+the separate human-controlled local approval/execution workflow. Neither introduces
+an autonomous agent write tool. See [Round 6](ROUND6.md) for identity and workspace
+isolation, and [Round 7](ROUND7.md) for the approved-operation contract and its local
+transaction boundary.
 
 ## Phase 8 — broader evaluation and release
 

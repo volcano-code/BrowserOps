@@ -211,3 +211,30 @@ button:disabled { cursor: default; opacity: .55; }
   .session-user { margin-left: 0; flex: 1 1 190px; }
   .auth-card { padding: 25px; }
 }
+
+/* Approved operations share the workspace's visual language and fit narrow screens. */
+.operation-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin: 16px 0; padding: 15px; border-radius: 8px; background: #f7f9fc; }
+.operation-facts dt { color: var(--muted); font-size: 10px; margin-bottom: 5px; }
+.operation-facts dd { margin: 0; color: #344257; font-size: 12px; overflow-wrap: anywhere; }
+.operation-digest { font-family: ui-monospace, monospace; }
+.approval-card, .approval-card-header > div { min-width: 0; }
+.approval-card-header .badge { flex-shrink: 0; }
+.approval-card h3, .approval-meta { overflow-wrap: anywhere; }
+.approval-card .operation-help { padding: 12px 14px; background: #f5f8ff; border-radius: 7px; color: #506480; }
+.approval-card .operation-warning { color: #96600c; background: #fff5df; padding: 10px 12px; border-radius: 7px; }
+.operation-result { margin: 12px 0; color: var(--green); font-size: 12px; overflow-wrap: anywhere; }
+.operation-history { margin-top: 14px; font-size: 11px; color: #536176; }
+.operation-history summary { cursor: pointer; font-weight: 650; }
+.operation-history ol { list-style: none; padding: 0; }
+.operation-history li { padding: 9px 0; border-top: 1px solid var(--line); }
+.operation-history span, .operation-history small { display: block; margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
+.badge-operation-pending_approval, .badge-operation-ready, .badge-operation-committed { color: var(--amber); background: var(--amber-soft); }
+.badge-operation-verified { color: var(--green); background: var(--green-soft); }
+.badge-operation-rejected, .badge-operation-revoked, .badge-operation-legacy { color: #687588; background: #eff2f5; }
+.badge-operation-verification_failed, .badge-operation-expired { color: var(--red); background: var(--red-soft); }
+.approval-actions { flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .operation-facts { grid-template-columns: 1fr; }
+  .approval-card-header { flex-wrap: wrap; }
+  .approval-actions .button { flex: 1 1 140px; }
+}

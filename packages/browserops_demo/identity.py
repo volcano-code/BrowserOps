@@ -14,6 +14,8 @@ import re
 import secrets
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -33,6 +35,15 @@ _HASHING_SLOTS = BoundedSemaphore(2)
 
 class AuthenticationError(ValueError):
     """Stable generic authentication failure; never includes submitted secrets."""
+
+
+class AuthorizationError(PermissionError):
+    """A stable authority failure without user-supplied values or credentials."""
+
+    def __init__(self, code: str = "authorization_revoked", status_code: int = 403) -> None:
+        self.code = code
+        self.status_code = status_code
+        super().__init__(code)
 
 
 class RateLimitError(AuthenticationError):
@@ -180,6 +191,37 @@ class IdentityStore:
             self._connection.execute("BEGIN IMMEDIATE")
             for statement in statements:
                 self._connection.execute(statement)
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS identity_schema_meta "
+                "(name TEXT PRIMARY KEY, version INTEGER NOT NULL)"
+            )
+            version = self._connection.execute(
+                "SELECT version FROM identity_schema_meta WHERE name='operation_authority'"
+            ).fetchone()
+            if version is not None and version[0] > 1:
+                raise RuntimeError("identity authority schema is newer than this application")
+            columns = {row[1] for row in self._connection.execute("PRAGMA table_info(users)")}
+            if "authority_version" not in columns:
+                self._connection.execute(
+                    "ALTER TABLE users ADD COLUMN authority_version INTEGER NOT NULL DEFAULT 1"
+                )
+            # Tombstones outlive membership deletion so remove -> regrant cannot
+            # revive an operation approved under a previous membership.
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS membership_authority ("
+                "user_id TEXT NOT NULL REFERENCES users(id),"
+                "workspace_id TEXT NOT NULL REFERENCES workspaces(id),"
+                "version INTEGER NOT NULL CHECK(version > 0),"
+                "PRIMARY KEY(user_id,workspace_id))"
+            )
+            self._connection.execute(
+                "INSERT OR IGNORE INTO membership_authority(user_id,workspace_id,version) "
+                "SELECT user_id,workspace_id,1 FROM memberships"
+            )
+            self._connection.execute(
+                "INSERT OR IGNORE INTO identity_schema_meta(name,version) "
+                "VALUES('operation_authority',1)"
+            )
 
     def _now(self) -> float:
         return float(
@@ -362,11 +404,18 @@ class IdentityStore:
                 (user_id, workspace_id, role),
             )
             self._connection.execute(
+                "INSERT INTO membership_authority(user_id,workspace_id,version) VALUES(?,?,1) "
+                "ON CONFLICT(user_id,workspace_id) DO UPDATE SET version=version+1",
+                (user_id, workspace_id),
+            )
+            self._connection.execute(
                 "DELETE FROM service_tokens WHERE user_id=? AND workspace_id=?",
                 (user_id, workspace_id),
             )
             self._audit(
-                "membership.changed", user_id=actor_id, workspace_id=workspace_id,
+                "membership.changed",
+                user_id=actor_id,
+                workspace_id=workspace_id,
                 target=f"{user_id}:{role}",
             )
 
@@ -378,6 +427,11 @@ class IdentityStore:
             self._connection.execute("BEGIN IMMEDIATE")
             self._check_last_admin(user_id, workspace_id)
             self._connection.execute(
+                "UPDATE membership_authority SET version=version+1 "
+                "WHERE user_id=? AND workspace_id=?",
+                (user_id, workspace_id),
+            )
+            self._connection.execute(
                 "DELETE FROM memberships WHERE user_id=? AND workspace_id=?",
                 (user_id, workspace_id),
             )
@@ -386,7 +440,10 @@ class IdentityStore:
                 (user_id, workspace_id),
             )
             self._audit(
-                "membership.removed", user_id=actor_id, workspace_id=workspace_id, target=user_id,
+                "membership.removed",
+                user_id=actor_id,
+                workspace_id=workspace_id,
+                target=user_id,
             )
 
     def membership(self, user_id: str, workspace_id: str) -> str | None:
@@ -397,6 +454,89 @@ class IdentityStore:
                 (user_id, workspace_id),
             ).fetchone()
             return str(row[0]) if row else None
+
+    def authority_stamp(self, user_id: str, workspace_id: str, permission: str) -> dict[str, Any]:
+        """Snapshot current authority; versions contain no authentication secret."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT u.active,u.authority_version,m.role,a.version "
+                "FROM users u JOIN memberships m ON m.user_id=u.id "
+                "JOIN membership_authority a "
+                "ON a.user_id=m.user_id AND a.workspace_id=m.workspace_id "
+                "WHERE u.id=? AND m.workspace_id=?",
+                (user_id, workspace_id),
+            ).fetchone()
+            if row is None or not row["active"] or not allows(row["role"], permission):
+                raise AuthorizationError()
+            return {
+                "schema_version": 1,
+                "user_id": user_id,
+                "workspace_id": workspace_id,
+                "user_version": int(row["authority_version"]),
+                "membership_version": int(row["version"]),
+                "role": row["role"],
+            }
+
+    def assert_authority_stamp(
+        self, stamp: dict[str, Any], workspace_id: str, permission: str
+    ) -> None:
+        if not isinstance(stamp, dict) or not isinstance(stamp.get("user_id"), str):
+            raise AuthorizationError()
+        current = self.authority_stamp(stamp["user_id"], workspace_id, permission)
+        if (
+            set(stamp) != set(current)
+            or any(
+                type(stamp.get(key)) is not int
+                for key in ("schema_version", "user_version", "membership_version")
+            )
+            or stamp != current
+        ):
+            raise AuthorizationError()
+
+    def assert_operation_actor(
+        self, *, workspace_id: str, actor_id: str, session_token: str | None, permission: str
+    ) -> dict[str, Any]:
+        """Recheck the caller while an operation_guard owns the control transaction."""
+        with self._lock:
+            if not self._connection.in_transaction:
+                raise RuntimeError("operation actor check requires the authority transaction")
+            if not isinstance(session_token, str) or not _SESSION.fullmatch(session_token):
+                raise AuthorizationError("session_invalid", 401)
+            row = self._connection.execute(
+                "SELECT user_id,expires_at,last_seen_at FROM sessions WHERE token_hash=?",
+                (_token_hash(session_token),),
+            ).fetchone()
+            now = self._now()
+            if (
+                row is None
+                or row["user_id"] != actor_id
+                or row["expires_at"] <= now
+                or row["last_seen_at"] <= now - SESSION_IDLE_SECONDS
+            ):
+                raise AuthorizationError("session_invalid", 401)
+            return self.authority_stamp(actor_id, workspace_id, permission)
+
+    @contextmanager
+    def operation_guard(
+        self, *, workspace_id: str, actor_id: str, session_token: str | None, permission: str
+    ) -> Iterator[dict[str, Any]]:
+        """Serialize a short local operation against identity revocation.
+
+        Global lock order is identity -> workspace. Never await, call a network
+        service or use other identity transaction methods while holding this guard.
+        Workspace commits are atomic on their own; this is not a cross-DB commit.
+        """
+        with self._lock:
+            if self._connection.in_transaction:
+                raise RuntimeError("operation authority transactions cannot be nested")
+            with self._connection:
+                self._connection.execute("BEGIN IMMEDIATE")
+                yield self.assert_operation_actor(
+                    workspace_id=workspace_id,
+                    actor_id=actor_id,
+                    session_token=session_token,
+                    permission=permission,
+                )
 
     def list_members(self, workspace_id: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -537,7 +677,8 @@ class IdentityStore:
             if row is None:
                 raise ValueError("user not found")
             self._connection.execute(
-                "UPDATE users SET password_hash=? WHERE id=?", (encoded, row[0])
+                "UPDATE users SET password_hash=?,authority_version=authority_version+1 WHERE id=?",
+                (encoded, row[0]),
             )
             self._connection.execute("DELETE FROM sessions WHERE user_id=?", (row[0],))
             self._connection.execute("DELETE FROM service_tokens WHERE user_id=?", (row[0],))
@@ -559,7 +700,10 @@ class IdentityStore:
                     (user_id,),
                 ).fetchall():
                     self._check_last_admin(user_id, membership[0])
-            self._connection.execute("UPDATE users SET active=? WHERE id=?", (int(active), user_id))
+            self._connection.execute(
+                "UPDATE users SET active=?,authority_version=authority_version+1 WHERE id=?",
+                (int(active), user_id),
+            )
             if not active:
                 self._connection.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
                 self._connection.execute("DELETE FROM service_tokens WHERE user_id=?", (user_id,))

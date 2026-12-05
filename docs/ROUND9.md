@@ -7,6 +7,11 @@ also measures cancellation and recovery after an actual supervisor `SIGKILL`.
 It produces observations tied to a code revision and runner; it does not establish
 production capacity or a service-level objective.
 
+Round 9's recorded fault runs exposed a TTL-live capability after supervisor death.
+[Round 10](ROUND10.md) adds lease-bound read authority and actual HTTP probes to the
+same benchmark. The historical Round 9 reports remain unchanged; current runs
+distinguish stored/TTL-live token rows from permission to perform a business read.
+
 ## Run the benchmark
 
 Use the supported Linux host and Chromium/bubblewrap setup from
@@ -135,12 +140,14 @@ A zombie is classified as not running, not as reaped. The snapshot covers observ
 descendants, not every possible future fork. Cleanup fallbacks run after measured
 observations and cannot turn a failed lifecycle probe into a successful one.
 
-A killed supervisor cannot execute its token-revocation `finally` block. The old
-read-only capability row can remain valid until TTL expiry or deletion of the
-private fixture. The report records residual row counts and maximum remaining TTL
-without recording credential values or hashes. The replacement retires its own
-capability normally. Immediate lease-bound revocation remains a future runtime
-improvement; result fencing and process cleanup do not imply it already exists.
+A killed supervisor cannot execute its token-revocation `finally` block. At the
+Round 9 revision, the old capability remained usable until TTL expiry or deletion
+of the private fixture. Round 10 now checks the live attempt at every service
+read, so cancellation, expiry or takeover denies access even if that row remains.
+Current reports record stored rows, TTL-live rows and real HTTP probe outcomes
+separately, without credential values or hashes. The replacement retires its own
+capability normally. SIGKILL alone does not immediately expire a still-live lease;
+see [the updated contract](ROUND10.md#authorization-boundary).
 
 ## Verification and exported evidence
 

@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round9-evidence
+          name: browserops-round10-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
@@ -125,7 +125,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round9-runtime
+          name: browserops-round10-runtime
           path: |
             artifacts/runtime-benchmark/report.json
             artifacts/runtime-benchmark/report.md

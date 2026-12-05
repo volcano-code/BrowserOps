@@ -18,7 +18,7 @@ the read-only agent**.
 | Area | Implemented scope |
 |---|---|
 | Workspace | Authenticated FastAPI workbench, a separate SQLite database per workspace, 100 synthetic customers and 60 linked tickets |
-| Identity and access | Revocable sessions, CSRF and Origin checks, viewer/operator/approver/admin roles, current membership checks |
+| Identity and access | Revocable sessions, CSRF and Origin checks, viewer/operator/approver/admin roles, current membership and live-attempt read authority |
 | Approved operations | Immutable reviewed payload, revocable authority versions, separate execution, durable local receipt, verification and recovery |
 | Agent | Single-agent observe/decide/act loop, strict decisions, bounded context and execution |
 | Task workbench | Queued submission, automatic status refresh, cancellation, result details, lifecycle timeline |
@@ -161,8 +161,14 @@ uv run python -m browserops_agent worker --workspace operations --once --run-id 
 
 API and workers share `BROWSEROPS_DATA_DIR`. Each workspace has its own local SQLite
 business/queue database and attempt evidence root. The worker checks the submitting
-user's current authority, obtains a short-lived read-only workspace capability, and
+user's current authority, obtains a short-lived read-only attempt capability, and
 verifies the served workspace/database binding before invoking the browser or model.
+Every service read checks that exact attempt's current, uncancelled queue lease
+while materializing its response. Cancellation, lease expiry, takeover and terminal
+completion deny subsequent reads even when the credential TTL has not elapsed.
+The read guard checks expiry again before releasing the result. A hard-killed
+supervisor loses authority when its last lease expires, not at the instant of death.
+See [Round 10](docs/ROUND10.md) for the transaction boundary and upgrade procedure.
 Its independent grader reads that same workspace database. Worker capabilities are
 kept outside model tasks, browser JavaScript, command arguments, and artifacts.
 Chromium runs in separate user, PID, network, mount, IPC and UTS namespaces, without

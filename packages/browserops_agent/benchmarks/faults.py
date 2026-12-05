@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import signal
 import sqlite3
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from browserops_agent.contracts import AgentTask
 from browserops_agent.grader import DemoReadOnlyGrader
@@ -34,12 +38,93 @@ def _capabilities(workspace: BenchmarkWorkspace) -> dict[str, int | float | None
         # subtracted from controller monotonic fault timing.
         now = connection.execute("SELECT (julianday('now') - 2440587.5) * 86400.0").fetchone()[0]
         rows = connection.execute("SELECT expires_at FROM service_tokens").fetchall()
-    active = [float(row[0]) - now for row in rows if row[0] > now]
+    ttl_live = [float(row[0]) - now for row in rows if row[0] > now]
     return {
         "stored_rows": len(rows),
-        "active_rows": len(active),
-        "maximum_remaining_ttl_seconds": max(active) if active else None,
+        # Unexpired storage is not permission: the ordinary HTTP read path also
+        # checks the current queue lease, cancellation, owner and attempt fence.
+        "ttl_live_rows": len(ttl_live),
+        "maximum_remaining_ttl_seconds": max(ttl_live) if ttl_live else None,
     }
+
+
+def _capability_row(workspace: BenchmarkWorkspace, token: str) -> dict[str, bool | float | None]:
+    """Describe one residual row without exporting its bearer or identifying hash."""
+    with sqlite3.connect(workspace.identity.path) as connection:
+        row = connection.execute(
+            "SELECT expires_at, (julianday('now') - 2440587.5) * 86400.0 "
+            "FROM service_tokens WHERE token_hash=?",
+            (hashlib.sha256(token.encode("ascii")).hexdigest(),),
+        ).fetchone()
+    remaining = max(0.0, float(row[0] - row[1])) if row is not None else None
+    return {
+        "stored": row is not None,
+        "ttl_live": remaining is not None and remaining > 0,
+        "remaining_ttl_seconds": remaining,
+    }
+
+
+def _original_lease_ended(workspace: BenchmarkWorkspace, run_id: str) -> bool:
+    """Read the real queue clock without advancing time or changing the lease."""
+    with sqlite3.connect(workspace.context.database_path) as connection:
+        row = connection.execute(
+            "SELECT status, attempt_count, cancel_requested_at, lease_expires_at, "
+            "(julianday('now') - 2440587.5) * 86400.0 FROM agent_runs WHERE id=?",
+            (run_id,),
+        ).fetchone()
+    if row is None:
+        raise BenchmarkFailure("fault_run_missing_during_capability_probe")
+    return bool(
+        row[0] != "running"
+        or row[1] != 1
+        or row[2] is not None
+        or row[3] is None
+        or row[3] <= row[4]
+    )
+
+
+async def _probe_capability(
+    workspace: BenchmarkWorkspace, token: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> int:
+    """Exercise the guarded HTTP read using a real captured worker credential.
+
+    Only a status code leaves this helper. Response/header/exception text must
+    never enter the published report; the optional transport is for unit tests.
+    """
+    try:
+        async with httpx.AsyncClient(
+            timeout=2.0, trust_env=False, follow_redirects=False, transport=transport
+        ) as client:
+            async with client.stream(
+                "GET",
+                workspace.origin + "/api/workspace",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "X-Workspace-ID": workspace.context.id,
+                },
+            ) as response:
+                content = bytearray()
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+                    if len(content) > 16_384:
+                        raise BenchmarkFailure("fault_capability_response_too_large")
+                body = json.loads(content)
+                if response.status_code == 200:
+                    if not isinstance(body, dict) or body != {
+                        "id": workspace.context.id,
+                        "name": workspace.context.name,
+                        "data_binding": workspace.context.data_binding,
+                    }:
+                        raise BenchmarkFailure("fault_capability_workspace_mismatch")
+                elif response.status_code != 401 or not (
+                    isinstance(body, dict)
+                    and set(body) == {"detail"}
+                    and isinstance(body["detail"], str)
+                ):
+                    raise BenchmarkFailure("fault_capability_unexpected_response")
+                return response.status_code
+    except (httpx.HTTPError, ValueError, UnicodeError):
+        raise BenchmarkFailure("fault_capability_probe_unavailable") from None
 
 
 def _events(workspace: BenchmarkWorkspace, run_id: str) -> list[dict[str, Any]]:
@@ -102,6 +187,7 @@ async def run_fault_probe(
         workspace.enqueue(task, run_id)
         worker = await start_worker(workspace, FAULT_SETTINGS, "fault-original")
         replacement = None
+        original_token = None
         try:
 
             def ready() -> bool:
@@ -128,9 +214,31 @@ async def run_fault_probe(
                 raise BenchmarkFailure("fault_no_live_descendants")
             facts["tracked_processes"] = len(tracked)
             facts["injected_after"] = "isolated_browser_business_read_reached_test_gate"
+            original_token = workspace.gate.take_service_token()
+            if original_token is None:
+                raise BenchmarkFailure("fault_worker_capability_not_captured")
+            before_status = await _probe_capability(workspace, original_token)
+            before_row = _capability_row(workspace, original_token)
+            if before_status != 200 or before_row["ttl_live"] is not True:
+                raise BenchmarkFailure("fault_original_capability_not_authorized")
+            facts["capability_probe"] = {
+                "path": "/api/workspace",
+                "credential_source": "first_gated_worker_request_private_memory_only",
+                "before_fault_http_status": before_status,
+                "before_fault_record": before_row,
+                "timing_scope": "includes_guarded_http_probes_and_polling_observation_delay",
+            }
             injected = loop.time()
             if kind == "cancellation":
                 workspace.context.store.request_agent_run_cancel(run_id)
+                denied_status = await _probe_capability(workspace, original_token)
+                denied_seen = loop.time()
+                if denied_status != 401:
+                    raise BenchmarkFailure("cancelled_capability_still_authorized")
+                facts["capability_probe"]["after_cancel_commit"] = {
+                    "http_status": denied_status,
+                    "record": _capability_row(workspace, original_token),
+                }
                 terminal_seen = stopped_seen = None
                 deadline = injected + timeout_seconds
                 while terminal_seen is None or stopped_seen is None:
@@ -155,6 +263,7 @@ async def run_fault_probe(
                 facts["measurements_seconds"] = {
                     "cancel_to_terminal": terminal_seen - injected,
                     "cancel_to_tracked_processes_stopped": stopped_seen - injected,
+                    "cancel_to_old_capability_denied": denied_seen - injected,
                 }
                 facts["events"] = _events(workspace, run_id)
                 _assert_sequence(
@@ -173,9 +282,9 @@ async def run_fault_probe(
                 if await asyncio.wait_for(worker.process.wait(), timeout=3) != -signal.SIGKILL:
                     raise BenchmarkFailure("supervisor_kill_not_observed")
                 replacement = await start_worker(workspace, FAULT_SETTINGS, "fault-replacement")
-                stopped_seen = reclaimed_seen = None
+                stopped_seen = reclaimed_seen = denied_seen = None
                 deadline = injected + timeout_seconds
-                while stopped_seen is None or reclaimed_seen is None:
+                while stopped_seen is None or reclaimed_seen is None or denied_seen is None:
                     current = workspace.get_run(run_id)
                     now = loop.time()
                     if (
@@ -209,9 +318,23 @@ async def run_fault_probe(
                         facts["stale_finish_injection"] = (
                             "rejected_without_terminal_or_event_change"
                         )
+                    if denied_seen is None:
+                        status = await _probe_capability(workspace, original_token)
+                        if status == 401:
+                            denied_seen = loop.time()
+                            row = _capability_row(workspace, original_token)
+                            if row["ttl_live"] is not True:
+                                raise BenchmarkFailure("fault_old_capability_ttl_not_live")
+                            if not _original_lease_ended(workspace, run_id):
+                                raise BenchmarkFailure("fault_capability_denied_before_lease_end")
+                            facts["capability_probe"]["after_original_lease_ended"] = {
+                                "http_status": status,
+                                "record": row,
+                                "original_lease_ended": True,
+                            }
                     if replacement.process.returncode is not None:
                         raise BenchmarkFailure("replacement_worker_exited")
-                    if now >= deadline:
+                    if loop.time() >= deadline:
                         raise BenchmarkFailure("recovery_observation_timeout")
                     await asyncio.sleep(poll_seconds)
                 workspace.gate.release()
@@ -232,6 +355,7 @@ async def run_fault_probe(
                     "kill_to_reclaimed_attempt": reclaimed_seen - injected,
                     "kill_to_verified_terminal": completed - injected,
                     "kill_to_old_tracked_processes_stopped": stopped_seen - injected,
+                    "kill_to_old_capability_denied": denied_seen - injected,
                 }
                 facts["verification"] = verify_success(
                     task=task,
@@ -256,11 +380,19 @@ async def run_fault_probe(
                 facts["attempt_2_evidence"] = export_attempt(
                     Path(terminal["artifact_dir"]), output / "evidence" / run_id / "attempt-002"
                 )
-                # SIGKILL prevents the original supervisor's finally block. Its
-                # capability remains TTL-bounded; do not delete it to fake cleanup.
+                # SIGKILL prevents token-row retirement. Real HTTP denial above
+                # proves loss of read authority while that row's TTL is still live.
+                # Keep the row untouched; deletion and authorization are distinct.
                 await replacement.close()
                 facts["capabilities"] = _capabilities(workspace)
-                facts["old_capability_removal"] = "ttl_or_private_workspace_cleanup"
+                after_recovery_status = await _probe_capability(workspace, original_token)
+                if after_recovery_status != 401:
+                    raise BenchmarkFailure("fault_old_capability_revived_after_recovery")
+                facts["capability_probe"]["after_recovery_http_status"] = after_recovery_status
+                facts["old_capability_row_removal"] = (
+                    "expired_row_pruning_on_issuance_or_private_workspace_cleanup"
+                )
+                facts["old_capability_read_authority"] = "denied_by_lease_binding"
                 facts["immediate_old_capability_revocation_claimed"] = False
             workspace.gate.release()
             if workspace.gate.timed_out.is_set():
@@ -278,6 +410,7 @@ async def run_fault_probe(
         finally:
             # Only after the observed result is fixed do cleanup fallbacks run.
             workspace.gate.release()
+            original_token = None
             for owned_worker in (replacement, worker):
                 if owned_worker is None:
                     continue

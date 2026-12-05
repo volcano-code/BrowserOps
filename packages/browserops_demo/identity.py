@@ -20,10 +20,13 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from threading import BoundedSemaphore, RLock
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .security import PERMISSIONS, SESSION_IDLE_SECONDS, SESSION_TTL_SECONDS, allows
 from .sqlite_setup import enable_wal
+
+if TYPE_CHECKING:
+    from .workspaces import WorkspaceContext
 
 _USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{2,63}\Z")
 _WORKSPACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -146,7 +149,11 @@ class IdentityStore:
                 companion = Path(self.path + suffix)
                 if companion.exists():
                     companion.chmod(0o600)
-        self._init_schema()
+        try:
+            self._init_schema()
+        except BaseException:
+            self._connection.close()
+            raise
         # Warm this before serving logins so a first unknown account does not
         # perform two password derivations when an existing account performs one.
         self._dummy_hash = _dummy_password_hash()
@@ -170,10 +177,6 @@ class IdentityStore:
                 csrf_token TEXT NOT NULL, created_at REAL NOT NULL,
                 expires_at REAL NOT NULL, last_seen_at REAL NOT NULL
             )""",
-            """CREATE TABLE IF NOT EXISTS service_tokens (
-                token_hash TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-                user_id TEXT NOT NULL REFERENCES users(id), expires_at REAL NOT NULL
-            )""",
             """CREATE TABLE IF NOT EXISTS login_windows (
                 key TEXT PRIMARY KEY, started_at REAL NOT NULL, attempts INTEGER NOT NULL
             )""",
@@ -183,8 +186,6 @@ class IdentityStore:
                 outcome TEXT NOT NULL
             )""",
             "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)",
-            "CREATE INDEX IF NOT EXISTS idx_services_subject "
-            "ON service_tokens(user_id, workspace_id)",
             "CREATE INDEX IF NOT EXISTS idx_audit_workspace ON security_audit(workspace_id,id)",
         )
         with self._lock, self._connection:
@@ -195,6 +196,7 @@ class IdentityStore:
                 "CREATE TABLE IF NOT EXISTS identity_schema_meta "
                 "(name TEXT PRIMARY KEY, version INTEGER NOT NULL)"
             )
+            self._init_service_schema()
             version = self._connection.execute(
                 "SELECT version FROM identity_schema_meta WHERE name='operation_authority'"
             ).fetchone()
@@ -222,6 +224,55 @@ class IdentityStore:
                 "INSERT OR IGNORE INTO identity_schema_meta(name,version) "
                 "VALUES('operation_authority',1)"
             )
+
+    def _init_service_schema(self) -> None:
+        """Retire all legacy unbound capabilities in the enclosing transaction.
+
+        No existing session, membership or user is changed. Running pre-upgrade
+        workers must be stopped: old binaries cannot enforce this new read boundary.
+        """
+        version = self._connection.execute(
+            "SELECT version FROM identity_schema_meta WHERE name='service_capabilities'"
+        ).fetchone()
+        if version is not None and version[0] != 1:
+            raise RuntimeError("service capability schema is unsupported by this application")
+        columns = {
+            row[1]: row for row in self._connection.execute("PRAGMA table_info(service_tokens)")
+        }
+        legacy = {"token_hash", "workspace_id", "user_id", "expires_at"}
+        expected = legacy | {
+            "run_id",
+            "worker_id",
+            "attempt_count",
+            "lease_token_hash",
+            "data_binding",
+        }
+        if version is None:
+            if columns and set(columns) != legacy:
+                raise RuntimeError("service capability schema metadata is inconsistent")
+            if columns:
+                self._connection.execute("DROP TABLE service_tokens")
+            self._connection.execute(
+                """CREATE TABLE service_tokens (
+                    token_hash TEXT NOT NULL PRIMARY KEY,
+                    workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+                    user_id TEXT NOT NULL REFERENCES users(id),
+                    expires_at REAL NOT NULL,
+                    run_id TEXT NOT NULL, worker_id TEXT NOT NULL,
+                    attempt_count INTEGER NOT NULL CHECK(attempt_count > 0),
+                    lease_token_hash TEXT NOT NULL CHECK(length(lease_token_hash) = 64),
+                    data_binding TEXT NOT NULL
+                )"""
+            )
+            self._connection.execute(
+                "INSERT INTO identity_schema_meta(name,version) VALUES('service_capabilities',1)"
+            )
+        elif set(columns) != expected or any(not row[3] for row in columns.values()):
+            raise RuntimeError("service capability schema metadata is inconsistent")
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_services_subject "
+            "ON service_tokens(user_id,workspace_id)"
+        )
 
     def _now(self) -> float:
         return float(
@@ -709,9 +760,72 @@ class IdentityStore:
                 self._connection.execute("DELETE FROM service_tokens WHERE user_id=?", (user_id,))
             self._audit("user.enabled" if active else "user.disabled", user_id=user_id)
 
+    @staticmethod
+    def _assert_service_context(context: WorkspaceContext, workspace_id: str) -> None:
+        if (
+            context.id != workspace_id
+            or context.store.db_path == ":memory:"
+            or Path(context.store.db_path).expanduser().resolve() != context.database_path.resolve()
+            or not isinstance(context.data_binding, str)
+        ):
+            raise AuthorizationError("invalid_service_credentials", 401)
+
+    @staticmethod
+    def _public_service(record: dict[str, Any]) -> dict[str, str]:
+        return {"workspace_id": record["workspace_id"], "user_id": record["user_id"]}
+
+    @staticmethod
+    def _service_binding(record: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "workspace_id": record["workspace_id"],
+            "data_binding": record["data_binding"],
+            "subject_id": record["user_id"],
+            "run_id": record["run_id"],
+            "worker_id": record["worker_id"],
+            "attempt_count": record["attempt_count"],
+            "lease_token_hash": record["lease_token_hash"],
+        }
+
+    def _service_record(self, token: str) -> dict[str, Any] | None:
+        if not isinstance(token, str) or not _SERVICE.fullmatch(token):
+            return None
+        row = self._connection.execute(
+            "SELECT s.*,m.role,u.active FROM service_tokens s "
+            "JOIN memberships m ON m.workspace_id=s.workspace_id AND m.user_id=s.user_id "
+            "JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
+            (_token_hash(token),),
+        ).fetchone()
+        now = self._now() if row is not None else 0.0
+        if (
+            row is None
+            or not row["active"]
+            or not math.isfinite(now)
+            or type(row["expires_at"]) not in (float, int)
+            or not math.isfinite(row["expires_at"])
+            or row["expires_at"] <= now
+            or not allows(row["role"], "agent.submit")
+            or any(
+                not isinstance(row[key], str) or not row[key]
+                for key in ("workspace_id", "user_id", "data_binding", "run_id", "worker_id")
+            )
+            or type(row["attempt_count"]) is not int
+            or row["attempt_count"] <= 0
+            or not isinstance(row["lease_token_hash"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", row["lease_token_hash"]) is None
+        ):
+            return None
+        return dict(row)
+
     def issue_service_token(
-        self, workspace_id: str, subject_id: str, ttl_seconds: float = 300
+        self,
+        workspace_id: str,
+        subject_id: str,
+        ttl_seconds: float = 300,
+        *,
+        context: WorkspaceContext,
+        run: dict[str, Any],
     ) -> str:
+        """Issue read authority for exactly one currently owned, uncancelled attempt."""
         if (
             isinstance(ttl_seconds, bool)
             or not isinstance(ttl_seconds, (int, float))
@@ -719,36 +833,125 @@ class IdentityStore:
             or not 0 < ttl_seconds <= 3600
         ):
             raise ValueError("service capability TTL must be positive and at most one hour")
+        self._assert_service_context(context, workspace_id)
+        if (
+            not isinstance(run, dict)
+            or run.get("workspace_id") != workspace_id
+            or run.get("submitted_by") != subject_id
+            or not isinstance(run.get("lease_token"), str)
+            or re.fullmatch(r"[0-9a-f]{32}", run["lease_token"]) is None
+        ):
+            raise AuthorizationError("invalid_service_credentials", 401)
+        binding = {
+            "workspace_id": workspace_id,
+            "data_binding": context.data_binding,
+            "subject_id": subject_id,
+            "run_id": run.get("id"),
+            "worker_id": run.get("worker_id"),
+            "attempt_count": run.get("attempt_count"),
+            "lease_token_hash": _token_hash(run["lease_token"]),
+        }
         token = "bow_" + secrets.token_urlsafe(32)
-        with self._lock, self._connection:
-            self._connection.execute("BEGIN IMMEDIATE")
-            if not allows(self.membership(subject_id, workspace_id), "agent.submit"):
-                raise AuthenticationError("subject is not authorized for workspace execution")
-            now = self._now()
-            self._connection.execute("DELETE FROM service_tokens WHERE expires_at<=?", (now,))
-            self._connection.execute(
-                "INSERT INTO service_tokens(token_hash,workspace_id,user_id,expires_at) "
-                "VALUES(?,?,?,?)",
-                (_token_hash(token), workspace_id, subject_id, now + ttl_seconds),
-            )
+        try:
+            with self._lock:
+                if self._connection.in_transaction:
+                    raise RuntimeError("service authority transactions cannot be nested")
+                with self._connection:
+                    self._connection.execute("BEGIN IMMEDIATE")
+                    if not allows(self.membership(subject_id, workspace_id), "agent.submit"):
+                        raise AuthenticationError(
+                            "subject is not authorized for workspace execution"
+                        )
+                    with context.store.agent_read_guard(**binding):
+                        now = self._now()
+                        self._connection.execute(
+                            "DELETE FROM service_tokens WHERE expires_at<=?", (now,)
+                        )
+                        self._connection.execute(
+                            "INSERT INTO service_tokens(token_hash,workspace_id,user_id,expires_at,"
+                            "run_id,worker_id,attempt_count,lease_token_hash,data_binding) "
+                            "VALUES(?,?,?,?,?,?,?,?,?)",
+                            (
+                                _token_hash(token),
+                                workspace_id,
+                                subject_id,
+                                now + ttl_seconds,
+                                binding["run_id"],
+                                binding["worker_id"],
+                                binding["attempt_count"],
+                                binding["lease_token_hash"],
+                                context.data_binding,
+                            ),
+                        )
+        except sqlite3.Error:
+            raise AuthorizationError("service_authority_unavailable", 503) from None
         return token
 
-    def authenticate_service_token(self, token: str) -> dict[str, str] | None:
-        if not isinstance(token, str) or not _SERVICE.fullmatch(token):
+    def identify_service_token(self, token: str) -> dict[str, str] | None:
+        """Return an identity-checked scope for routing, never read authorization.
+
+        A caller must subsequently enter service_read_guard with the trusted
+        workspace. This lookup deliberately cannot establish queue ownership.
+        """
+        try:
+            with self._lock:
+                record = self._service_record(token)
+                return self._public_service(record) if record is not None else None
+        except sqlite3.Error:
+            raise AuthorizationError("service_authority_unavailable", 503) from None
+
+    @contextmanager
+    def service_read_guard(
+        self, token: str, *, context: WorkspaceContext
+    ) -> Iterator[dict[str, str]]:
+        """Materialize one synchronous local read under identity -> workspace locks.
+
+        Resolve the trusted context before entering this guard. No await, network
+        operation, registry call, or mutation belongs in its scope. Authorization
+        is serialized against committed cancellation/revocation and is checked
+        again after reading to reject results whose lease/TTL expired meanwhile.
+        This does not retract bytes that an earlier authorized response already sent.
+        """
+        try:
+            with self._lock:
+                if self._connection.in_transaction:
+                    raise RuntimeError("service authority transactions cannot be nested")
+                with self._connection:
+                    self._connection.execute("BEGIN IMMEDIATE")
+                    record = self._service_record(token)
+                    if record is None:
+                        raise AuthorizationError("invalid_service_credentials", 401)
+                    self._assert_service_context(context, record["workspace_id"])
+                    if context.data_binding != record["data_binding"]:
+                        raise AuthorizationError("invalid_service_credentials", 401)
+                    with context.store.agent_read_guard(**self._service_binding(record)):
+                        # Waiting for the workspace lock can consume the token's
+                        # remaining TTL even though identity revocation is locked.
+                        if self._service_record(token) != record:
+                            raise AuthorizationError("invalid_service_credentials", 401)
+                        try:
+                            yield self._public_service(record)
+                        finally:
+                            # Error responses can also reveal a business read
+                            # outcome, so they must pass the same exit checks.
+                            if not self._connection.in_transaction:
+                                raise AuthorizationError("service_authority_unavailable", 503)
+                            if self._service_record(token) != record:
+                                raise AuthorizationError("invalid_service_credentials", 401)
+        except sqlite3.Error:
+            raise AuthorizationError("service_authority_unavailable", 503) from None
+
+    def authenticate_service_token(
+        self, token: str, *, context: WorkspaceContext
+    ) -> dict[str, str] | None:
+        """Check full current lease authority; callers reading data need the guard."""
+        try:
+            with self.service_read_guard(token, context=context) as grant:
+                return grant
+        except AuthorizationError as exc:
+            if exc.status_code != 401:
+                raise
             return None
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT s.workspace_id,s.user_id,s.expires_at,m.role,u.active "
-                "FROM service_tokens s "
-                "JOIN memberships m ON m.workspace_id=s.workspace_id AND m.user_id=s.user_id "
-                "JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
-                (_token_hash(token),),
-            ).fetchone()
-            if row is None or not row["active"] or row["expires_at"] <= self._now():
-                return None
-            if not allows(row["role"], "agent.submit"):
-                return None
-            return {"workspace_id": row["workspace_id"], "user_id": row["user_id"]}
 
     def revoke_service_token(self, token: str) -> None:
         if not isinstance(token, str) or not _SERVICE.fullmatch(token):

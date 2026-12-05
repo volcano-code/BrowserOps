@@ -461,7 +461,28 @@ def test_session_expiring_during_workspace_lock_wait_cannot_write_metadata_or_re
 def test_service_capability_cannot_read_or_write_the_human_operation_protocol(operations):
     approval = operations.create()
     operation = operations.approve(approval)
-    token = operations.identity.issue_service_token("alpha", operations.users["creator"]["id"])
+    context = operations.alpha
+    task = {
+        "task_id": "SERVICE-READ-001",
+        "instruction": "Read customer CUST-0005.",
+        "goal": {"kind": "customer_lookup", "customer_id": "CUST-0005"},
+    }
+    context.store.create_agent_run(
+        run_id="RUN-SERVICE-READ-001",
+        task_id=task["task_id"],
+        task_json=json.dumps(task),
+        provider="fixture",
+        idempotency_key="service-read-operation-boundary",
+        submitted_by=operations.users["creator"]["id"],
+        workspace_id=context.id,
+    )
+    run = context.store.claim_next_agent_run(
+        "RUN-SERVICE-READ-001", worker_id="operation-boundary-test", lease_seconds=60
+    )
+    assert run is not None
+    token = operations.identity.issue_service_token(
+        context.id, operations.users["creator"]["id"], context=context, run=run
+    )
     headers = {"Authorization": "Bearer " + token, "X-Workspace-ID": "alpha"}
     assert operations.client.get("/crm/customers", headers=headers).status_code == 200
     for suffix in ("", "/events"):

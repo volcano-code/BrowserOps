@@ -7,14 +7,20 @@ SQLite files on network storage are not a distributed scheduler.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import math
 import re
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from threading import RLock
 from typing import Any
 
 from browserops_agent.contracts import AgentTask
+
+from .identity import AuthorizationError
 
 _QUEUE_SCHEMA_VERSION = 3
 _TERMINAL_STATUSES = frozenset({"verified", "completed_unverified", "failed", "cancelled"})
@@ -418,6 +424,98 @@ class AgentQueueStore:
             and record["lease_token"] == lease_token
             and record["lease_expires_at"] > now
         )
+
+    def _assert_agent_read_authority(
+        self,
+        *,
+        workspace_id: str,
+        data_binding: str,
+        subject_id: str,
+        run_id: str,
+        worker_id: str,
+        attempt_count: int,
+        lease_token_hash: str,
+    ) -> None:
+        """Check an attempt binding against this transaction's actual workspace."""
+        if not self._connection.in_transaction:
+            raise AuthorizationError("service_authority_unavailable", 503)
+        if (
+            not isinstance(run_id, str)
+            or not _IDENTIFIER.fullmatch(run_id)
+            or not isinstance(worker_id, str)
+            or not _WORKER_ID.fullmatch(worker_id)
+            or type(attempt_count) is not int
+            or attempt_count <= 0
+            or not isinstance(lease_token_hash, str)
+            or re.fullmatch(r"[0-9a-f]{64}", lease_token_hash) is None
+        ):
+            raise AuthorizationError("invalid_service_credentials", 401)
+        bindings = self._connection.execute(
+            "SELECT singleton,workspace_id,data_binding FROM workspace_binding LIMIT 2"
+        ).fetchall()
+        record = self._agent_run(run_id)
+        now = self._queue_now()
+        if (
+            len(bindings) != 1
+            or bindings[0]["singleton"] != 1
+            or bindings[0]["workspace_id"] != workspace_id
+            or bindings[0]["data_binding"] != data_binding
+            or record is None
+            or record["status"] != "running"
+            or record["workspace_id"] != workspace_id
+            or record["submitted_by"] != subject_id
+            or record["worker_id"] != worker_id
+            or record["attempt_count"] != attempt_count
+            or record["cancel_requested_at"] is not None
+            or not isinstance(record["lease_token"], str)
+            or re.fullmatch(r"[0-9a-f]{32}", record["lease_token"]) is None
+            or type(record["lease_expires_at"]) not in (float, int)
+            or not math.isfinite(record["lease_expires_at"])
+            or not math.isfinite(now)
+            or record["lease_expires_at"] <= now
+        ):
+            raise AuthorizationError("invalid_service_credentials", 401)
+        actual = hashlib.sha256(record["lease_token"].encode("ascii")).hexdigest()
+        if not hmac.compare_digest(actual, lease_token_hash):
+            raise AuthorizationError("invalid_service_credentials", 401)
+
+    @contextmanager
+    def agent_read_guard(
+        self,
+        *,
+        workspace_id: str,
+        data_binding: str,
+        subject_id: str,
+        run_id: str,
+        worker_id: str,
+        attempt_count: int,
+        lease_token_hash: str,
+    ) -> Iterator[None]:
+        """Serialize a short synchronous read against queue cancellation/takeover.
+
+        The caller must hold the identity guard first. Never await, call a network
+        service, enter a registry, or mutate this store inside the yielded scope.
+        Time can pass while both DB locks are held, so expiry is checked on exit too.
+        """
+        binding: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "data_binding": data_binding,
+            "subject_id": subject_id,
+            "run_id": run_id,
+            "worker_id": worker_id,
+            "attempt_count": attempt_count,
+            "lease_token_hash": lease_token_hash,
+        }
+        with self._lock:
+            if self._connection.in_transaction:
+                raise RuntimeError("service read transactions cannot be nested")
+            with self._connection:
+                self._connection.execute("BEGIN IMMEDIATE")
+                self._assert_agent_read_authority(**binding)
+                try:
+                    yield
+                finally:
+                    self._assert_agent_read_authority(**binding)
 
     def heartbeat_agent_run(
         self,

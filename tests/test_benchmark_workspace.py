@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import httpx
@@ -98,7 +99,15 @@ def _task() -> AgentTask:
 
 
 def _headers(workspace: BenchmarkWorkspace) -> dict[str, str]:
-    token = workspace.identity.issue_service_token(workspace.context.id, workspace.actor["id"])
+    run_id = "RUN-CAPABILITY-" + uuid.uuid4().hex
+    workspace.enqueue(_task(), run_id)
+    run = workspace.context.store.claim_next_agent_run(
+        run_id, worker_id="workspace-test", lease_seconds=30
+    )
+    assert run is not None
+    token = workspace.identity.issue_service_token(
+        workspace.context.id, workspace.actor["id"], context=workspace.context, run=run
+    )
     return {"Authorization": "Bearer " + token, "X-Workspace-ID": workspace.context.id}
 
 
@@ -220,6 +229,10 @@ async def test_gate_holds_only_selected_business_read_and_keeps_binding_responsi
                 binding = await client.get("/api/workspace", headers=headers)
                 other_customer = await client.get("/crm/customers/CUST-0006", headers=headers)
                 assert binding.status_code == other_customer.status_code == 200
+                token = headers["Authorization"].removeprefix("Bearer ")
+                assert workspace.gate.take_service_token() == token
+                assert workspace.gate.take_service_token() is None
+                assert token not in repr(workspace.gate)
                 assert not request.done()
             finally:
                 workspace.gate.release()

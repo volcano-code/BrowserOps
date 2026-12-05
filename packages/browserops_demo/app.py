@@ -3,7 +3,10 @@
 import hmac
 import json
 import os
+import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock
@@ -93,6 +96,7 @@ class Authority:
     data_binding: str
     mode: str
     session_token: str | None = field(default=None, repr=False)
+    service_token: str | None = field(default=None, repr=False)
     context: WorkspaceContext | None = field(default=None, repr=False)
 
 
@@ -188,6 +192,32 @@ def create_app(
     @application.middleware("http")
     async def response_policy(request: Request, call_next):
         response = await call_next(request)
+        route_path = getattr(request.scope.get("route"), "path", None)
+        if identities is not None and route_path not in {None, "/", "/health", "/api/health"}:
+            denied = response.status_code >= 400
+            service_read = getattr(request.state, "auth_kind", None) == "service"
+            if denied or request.method not in SAFE_METHODS or service_read:
+                try:
+                    identities.audit(
+                        "http.denied"
+                        if denied
+                        else "service.read"
+                        if service_read
+                        else "http.mutation",
+                        user_id=getattr(request.state, "user_id", None),
+                        workspace_id=getattr(request.state, "workspace_id", None),
+                        target=f"{request.method} {route_path}",
+                        outcome="denied" if denied else "allowed",
+                    )
+                except sqlite3.Error:
+                    # Preserve an existing denial when its audit DB is unavailable.
+                    # Do not deliver a successful service read without its audit.
+                    if service_read and not denied:
+                        response = JSONResponse(
+                            status_code=503, content={"detail": "security_audit_unavailable"}
+                        )
+                    elif not denied:
+                        raise
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -199,22 +229,6 @@ def create_app(
         )
         if security.secure_cookies:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
-        route_path = getattr(request.scope.get("route"), "path", None)
-        if identities is not None and route_path not in {None, "/", "/health", "/api/health"}:
-            denied = response.status_code >= 400
-            service_read = getattr(request.state, "auth_kind", None) == "service"
-            if denied or request.method not in SAFE_METHODS or service_read:
-                identities.audit(
-                    "http.denied"
-                    if denied
-                    else "service.read"
-                    if service_read
-                    else "http.mutation",
-                    user_id=getattr(request.state, "user_id", None),
-                    workspace_id=getattr(request.state, "workspace_id", None),
-                    target=f"{request.method} {route_path}",
-                    outcome="denied" if denied else "allowed",
-                )
         return response
 
     @application.exception_handler(RequestValidationError)
@@ -313,7 +327,10 @@ def create_app(
                 grant = cookie_session(request)
                 user_id = str(grant.user["id"])
             else:
-                service = identities.authenticate_service_token(token)
+                # Resolve the trusted workspace from identity metadata only.
+                # Actual read authorization occurs inside business_read, under
+                # the identity -> workspace guard in the endpoint's own thread.
+                service = identities.identify_service_token(token)
                 if service is None:
                     raise HTTPException(status_code=401, detail="invalid service credentials")
                 user_id = str(service["user_id"])
@@ -324,7 +341,12 @@ def create_app(
                 raise HTTPException(status_code=400, detail="one X-Workspace-ID header is required")
             workspace_id = selected[0]
             # Membership is refreshed for every request; client IDs never become paths.
-            role = identities.membership(user_id, workspace_id)
+            try:
+                role = identities.membership(user_id, workspace_id)
+            except sqlite3.Error as exc:
+                if service is not None:
+                    raise AuthorizationError("service_authority_unavailable", 503) from exc
+                raise
             if role is None or (service is not None and service["workspace_id"] != workspace_id):
                 raise HTTPException(status_code=404, detail="workspace not found")
             request.state.workspace_id = workspace_id
@@ -347,7 +369,13 @@ def create_app(
             try:
                 workspace = workspaces.get(workspace_id)
             except (KeyError, ValueError) as exc:
+                if service is not None and isinstance(exc.__cause__, sqlite3.Error):
+                    raise AuthorizationError("service_authority_unavailable", 503) from exc
                 raise HTTPException(status_code=404, detail="workspace not found") from exc
+            except sqlite3.Error as exc:
+                if service is not None:
+                    raise AuthorizationError("service_authority_unavailable", 503) from exc
+                raise
             return Authority(
                 user_id,
                 workspace.id,
@@ -357,10 +385,27 @@ def create_app(
                 workspace.data_binding,
                 "secure",
                 session_token=token if kind == "session" else None,
+                service_token=token if kind == "service" else None,
                 context=workspace,
             )
 
         return authorize
+
+    @contextmanager
+    def business_read(auth: Authority) -> Iterator[None]:
+        """Materialize a service response while its exact attempt is authorized.
+
+        A sync yield dependency can enter/exit on different pool threads. Keep
+        this short guard wholly inside each synchronous read endpoint instead.
+        No network call, await or response delivery takes place under the locks.
+        """
+        if auth.service_token is None:
+            yield
+            return
+        if identities is None or auth.context is None:
+            raise AuthorizationError("invalid_service_credentials", 401)
+        with identities.service_read_guard(auth.service_token, context=auth.context):
+            yield
 
     def operation_service(auth: Authority) -> ApprovedOperationService:
         if auth.context is None or identities is None or auth.session_token is None:
@@ -459,11 +504,12 @@ def create_app(
 
     @application.api_route("/api/workspace", methods=["GET", "HEAD"])
     def workspace_info(auth: Annotated[Authority, Depends(require("read"))]) -> dict[str, str]:
-        return {
-            "id": auth.workspace_id,
-            "name": auth.workspace_name,
-            "data_binding": auth.data_binding,
-        }
+        with business_read(auth):
+            return {
+                "id": auth.workspace_id,
+                "name": auth.workspace_name,
+                "data_binding": auth.data_binding,
+            }
 
     @application.get("/api/workspace/members")
     def members(
@@ -515,18 +561,19 @@ def create_app(
 
     @application.api_route("/api/summary", methods=["GET", "HEAD"])
     def summary(auth: Annotated[Authority, Depends(require("read"))]) -> dict[str, int]:
-        customers = auth.store.list_customers()
-        tickets = auth.store.list_tickets()
-        approvals = auth.store.list_approvals()
-        return {
-            "customers": len(customers),
-            "high_priority_customers": sum(
-                customer["priority"] == "high" for customer in customers
-            ),
-            "open_tickets": sum(ticket["status"] == "open" for ticket in tickets),
-            "pending_approvals": sum(approval["status"] == "pending" for approval in approvals),
-            "followups": len(auth.store.list_followups()),
-        }
+        with business_read(auth):
+            customers = auth.store.list_customers()
+            tickets = auth.store.list_tickets()
+            approvals = auth.store.list_approvals()
+            return {
+                "customers": len(customers),
+                "high_priority_customers": sum(
+                    customer["priority"] == "high" for customer in customers
+                ),
+                "open_tickets": sum(ticket["status"] == "open" for ticket in tickets),
+                "pending_approvals": sum(approval["status"] == "pending" for approval in approvals),
+                "followups": len(auth.store.list_followups()),
+            }
 
     @application.post("/api/agent/runs", status_code=202)
     def enqueue_agent_run(
@@ -603,18 +650,20 @@ def create_app(
         priority: Annotated[Literal["low", "medium", "high"] | None, Query()] = None,
         inactive_days: Annotated[int | None, Query(ge=0, le=365)] = None,
     ) -> dict[str, object]:
-        rows = auth.store.list_customers(priority=priority, inactive_days=inactive_days)
-        return {"items": rows, "count": len(rows), "as_of": auth.store.as_of_date.isoformat()}
+        with business_read(auth):
+            rows = auth.store.list_customers(priority=priority, inactive_days=inactive_days)
+            return {"items": rows, "count": len(rows), "as_of": auth.store.as_of_date.isoformat()}
 
     @application.api_route("/crm/customers/{customer_id}", methods=["GET", "HEAD"])
     def customer(
         customer_id: str,
         auth: Annotated[Authority, Depends(require("read"))],
     ) -> dict[str, object]:
-        row = auth.store.get_customer(customer_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail="customer not found")
-        return {"customer": row, "tickets": auth.store.list_tickets(customer_id=customer_id)}
+        with business_read(auth):
+            row = auth.store.get_customer(customer_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="customer not found")
+            return {"customer": row, "tickets": auth.store.list_tickets(customer_id=customer_id)}
 
     @application.api_route("/tickets", methods=["GET", "HEAD"])
     def tickets(
@@ -622,13 +671,15 @@ def create_app(
         status: Annotated[Literal["open", "closed"] | None, Query()] = None,
         customer_id: Annotated[str | None, Query(max_length=100)] = None,
     ) -> dict[str, object]:
-        rows = auth.store.list_tickets(status=status, customer_id=customer_id)
-        return {"items": rows, "count": len(rows)}
+        with business_read(auth):
+            rows = auth.store.list_tickets(status=status, customer_id=customer_id)
+            return {"items": rows, "count": len(rows)}
 
     @application.api_route("/followups", methods=["GET", "HEAD"])
     def followups(auth: Annotated[Authority, Depends(require("read"))]) -> dict[str, object]:
-        rows = auth.store.list_followups()
-        return {"items": rows, "count": len(rows)}
+        with business_read(auth):
+            rows = auth.store.list_followups()
+            return {"items": rows, "count": len(rows)}
 
     @application.post("/approvals", status_code=201)
     def create_approval(
@@ -671,10 +722,11 @@ def create_app(
         auth: Annotated[Authority, Depends(require("read"))],
         status: Annotated[Literal["pending", "approved", "rejected"] | None, Query()] = None,
     ) -> dict[str, object]:
-        rows = auth.store.list_approvals(status=status)
-        if auth.mode == "secure":
-            rows = [_public_approval(auth.store.enrich_approval(row)) for row in rows]
-        return {"items": rows, "count": len(rows)}
+        with business_read(auth):
+            rows = auth.store.list_approvals(status=status)
+            if auth.mode == "secure":
+                rows = [_public_approval(auth.store.enrich_approval(row)) for row in rows]
+            return {"items": rows, "count": len(rows)}
 
     @application.post("/approvals/{approval_id}/approve")
     def approve(

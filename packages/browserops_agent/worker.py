@@ -307,15 +307,6 @@ async def _watch_lease(
         if stop is not None and stop.is_set():
             return "worker_shutdown"
         try:
-            if context is not None and identity is not None:
-                if not await asyncio.to_thread(_submission_authorized, run, context, identity):
-                    return "authorization_revoked"
-                if (
-                    service_token is None
-                    or await asyncio.to_thread(identity.authenticate_service_token, service_token)
-                    is None
-                ):
-                    return "authorization_revoked"
             current = await asyncio.to_thread(
                 queue.heartbeat_agent_run,
                 run["id"],
@@ -323,12 +314,23 @@ async def _watch_lease(
                 lease_token=run["lease_token"],
                 lease_seconds=settings.lease_seconds,
             )
+            if current is None:
+                return "worker_lease_lost"
+            if current["cancel_requested_at"] is not None:
+                return "cancel_requested"
+            if context is not None and identity is not None:
+                if not await asyncio.to_thread(_submission_authorized, run, context, identity):
+                    return "authorization_revoked"
+                if (
+                    service_token is None
+                    or await asyncio.to_thread(
+                        identity.authenticate_service_token, service_token, context=context
+                    )
+                    is None
+                ):
+                    return "authorization_revoked"
         except Exception:
             return "worker_heartbeat_failed"
-        if current is None:
-            return "worker_lease_lost"
-        if current["cancel_requested_at"] is not None:
-            return "cancel_requested"
         if stop is None:
             await asyncio.sleep(settings.heartbeat_seconds)
         else:
@@ -483,10 +485,13 @@ async def _process_one_run_async(
         if context is not None and identity is not None:
             if not await asyncio.to_thread(_submission_authorized, run, context, identity):
                 return await _finish(queue, run, "failed", code="authorization_revoked")
-            service_token = identity.issue_service_token(
+            service_token = await asyncio.to_thread(
+                identity.issue_service_token,
                 context.id,
                 run["submitted_by"],
                 ttl_seconds=min(3600, settings.attempt_timeout_seconds + 60),
+                context=context,
+                run=run,
             )
             security = {
                 "origin": origin,
@@ -586,7 +591,9 @@ async def _process_one_run_async(
             if (
                 not await asyncio.to_thread(_submission_authorized, run, context, identity)
                 or service_token is None
-                or await asyncio.to_thread(identity.authenticate_service_token, service_token)
+                or await asyncio.to_thread(
+                    identity.authenticate_service_token, service_token, context=context
+                )
                 is None
             ):
                 return await _finish(queue, run, "failed", code="authorization_revoked")

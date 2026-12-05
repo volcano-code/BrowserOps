@@ -110,6 +110,17 @@ def _saved(context: WorkspaceContext, run_id: str) -> dict[str, Any]:
     return run
 
 
+def _issue_capability(
+    identity: IdentityStore, context: WorkspaceContext, actor: dict[str, Any]
+) -> str:
+    run_id = _enqueue(context, actor)
+    run = context.store.claim_next_agent_run(
+        run_id, worker_id="binding-test-worker", lease_seconds=60
+    )
+    assert run is not None
+    return identity.issue_service_token(context.id, actor["id"], context=context, run=run)
+
+
 def _settings() -> worker.WorkerSettings:
     return worker.WorkerSettings(
         lease_seconds=2,
@@ -279,7 +290,7 @@ async def test_running_revocation_stops_real_process_and_retires_capability(
         assert artifact_dir.is_relative_to(context.artifact_root)
         capability = run["_security"]["service_token"]
         capabilities.append(capability)
-        assert identity.authenticate_service_token(capability) is not None
+        assert identity.authenticate_service_token(capability, context=context) is not None
         assert capability not in run["task_json"]
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -328,7 +339,7 @@ async def test_running_revocation_stops_real_process_and_retires_capability(
         assert result["error_code"] == "authorization_revoked"
         assert children[0].returncode is not None
         assert len(capabilities) == 1
-        assert identity.authenticate_service_token(capabilities[0]) is None
+        assert identity.authenticate_service_token(capabilities[0], context=context) is None
         assert _service_token_count(identity) == 0
         saved = _saved(context, run_id)
         assert saved["result_json"] is None
@@ -358,7 +369,7 @@ async def test_worker_retires_capability_after_success_or_caller_cancellation(
 
     async def spawn(run, artifact_dir: Path, database_path: str):
         token = run["_security"]["service_token"]
-        assert identity.authenticate_service_token(token) is not None
+        assert identity.authenticate_service_token(token, context=context) is not None
         capabilities.append(token)
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -391,10 +402,11 @@ async def test_worker_retires_capability_after_success_or_caller_cancellation(
         else:
             result = await asyncio.wait_for(operation, timeout=3)
             assert result is not None and result["status"] == "verified"
-        # Membership remains valid: only the worker's cleanup can revoke this token.
+        # Both the terminal lease and cleanup deny access; zero stored rows below
+        # additionally proves the worker retired the token instead of leaving TTL cleanup.
         assert identity.membership(actor["id"], context.id) == "operator"
         assert len(capabilities) == 1
-        assert identity.authenticate_service_token(capabilities[0]) is None
+        assert identity.authenticate_service_token(capabilities[0], context=context) is None
         assert _service_token_count(identity) == 0
         assert children[0].returncode is not None
     finally:
@@ -490,7 +502,7 @@ async def test_http_binding_failure_precedes_browser_and_model_construction(
     mismatch: str,
 ) -> None:
     identity, registry, context, actor = secure_workspace
-    token = identity.issue_service_token(context.id, actor["id"])
+    token = _issue_capability(identity, context, actor)
     requests: list[httpx.Request] = []
 
     def response(request: httpx.Request) -> httpx.Response:
@@ -560,7 +572,7 @@ async def test_capability_reaches_browser_guard_but_never_model_task_or_artifact
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     identity, registry, context, actor = secure_workspace
-    token = identity.issue_service_token(context.id, actor["id"])
+    token = _issue_capability(identity, context, actor)
     origin = registry.config.public_origin
     headers_seen: list[dict[str, dict[str, str]]] = []
     model_requests: list[ModelRequest] = []

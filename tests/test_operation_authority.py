@@ -184,6 +184,15 @@ def test_round6_identity_upgrade_preserves_accounts_sessions_and_memberships(aut
         db.execute("DROP TABLE membership_authority")
         db.execute("DROP TABLE identity_schema_meta")
         db.execute("ALTER TABLE users DROP COLUMN authority_version")
+        # Round 6 also predates attempt-bound service credentials. Keeping the
+        # new columns while deleting their schema version is corruption, not a
+        # legacy installation, and the production migration must reject it.
+        db.execute("DROP TABLE service_tokens")
+        db.execute(
+            "CREATE TABLE service_tokens (token_hash TEXT PRIMARY KEY, "
+            "workspace_id TEXT NOT NULL REFERENCES workspaces(id), "
+            "user_id TEXT NOT NULL REFERENCES users(id), expires_at REAL NOT NULL)"
+        )
     barrier = threading.Barrier(2)
 
     def reopen():

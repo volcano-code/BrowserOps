@@ -267,6 +267,14 @@ def test_markdown_uses_measured_population_and_keeps_failures_and_unknown_timing
                 "repetition": 1,
                 "passed": False,
                 "measurements_seconds": {"recovery_seconds": 1.25},
+                "capability_probe": {
+                    "path": "/api/workspace",
+                    "before_fault_http_status": 200,
+                    "after_original_lease_ended": {
+                        "http_status": 401,
+                        "record": {"remaining_ttl_seconds": 115.0},
+                    },
+                },
                 "error_code": "synthetic_recovery_failure",
             }
         ],
@@ -283,6 +291,12 @@ def test_markdown_uses_measured_population_and_keeps_failures_and_unknown_timing
         "production SLA",
         "HTTP QPS",
         "TTL expiry",
+        "before fault: HTTP 200 on /api/workspace",
+        "after_original_lease_ended: HTTP 401",
+        "row remaining TTL: 115.0000 seconds",
+        "Residual credential rows",
+        "later issuance prunes expired rows",
+        "does not instantly end the lease",
         "synthetic_recovery_failure",
         "1.2500 seconds",
         "No identity/business databases",
@@ -333,6 +347,8 @@ async def test_preflight_failure_preserves_report_and_never_falls_back_to_worker
 
     async def unavailable(path: Path) -> None:
         initial = _read_report(path)
+        assert initial["schema_version"] == 2
+        assert initial["capability_authorization"] == "live_attempt_lease"
         assert initial["status"] == "running" and initial["load_levels"] == []
         assert initial["provider"] == "fixture" and initial["paid_model_calls"] == 0
         raise BrowserIsolationUnavailable("unsupported_kernel_boundary")

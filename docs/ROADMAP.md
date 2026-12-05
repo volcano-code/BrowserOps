@@ -113,7 +113,7 @@ boundary; Python/Node and the independent grader remain trusted host processes.
 - [ ] Compare the controlled agent with pinned Browser Use and deterministic baselines.
 - [x] Add real kernel isolation, route-bypass Chromium probes, parent-death checks and broker failure injection.
 - [x] Add fixture-only secure worker load measurements, independently verified throughput, and actual cancellation/SIGKILL lease-recovery probes with replayable evidence (Round 9).
-- [ ] Bind attempt capabilities to active leases so hard-killed supervisors do not retain read authority until token TTL expiry.
+- [x] Bind attempt capabilities to active leases and guard actual business reads; verify HTTP denial after cancellation or natural lease expiry/takeover while the old token TTL remains live (Round 10).
 - [ ] Measure larger repeated workloads on a specified staging host before setting service objectives or capacity claims.
 - [ ] Add external-connector verification and deployment-specific isolation/resource acceptance.
 - [ ] Durable evidence storage, access controls, retention, and audit export.

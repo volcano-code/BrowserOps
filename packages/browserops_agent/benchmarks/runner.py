@@ -429,13 +429,33 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += ["", f"Passed: **{fault['passed']}**.", ""]
         for key, value in fault.get("measurements_seconds", {}).items():
             lines.append(f"- {key}: {value:.4f} seconds")
+        probe = fault.get("capability_probe", {})
+        if probe:
+            lines.append(
+                f"- Captured worker credential before fault: HTTP "
+                f"{probe['before_fault_http_status']} on {probe['path']}."
+            )
+            for observation in ("after_cancel_commit", "after_original_lease_ended"):
+                if observation in probe:
+                    item = probe[observation]
+                    lines.append(f"- {observation}: HTTP {item['http_status']}.")
+                    remaining = item["record"]["remaining_ttl_seconds"]
+                    if remaining is not None:
+                        lines.append(
+                            f"- Old credential row remaining TTL: {remaining:.4f} seconds."
+                        )
         if fault.get("error_code"):
             lines.append(f"- Failure: {fault['error_code']}")
         if fault["kind"] == "supervisor_crash":
             lines += [
                 "",
                 "A killed supervisor cannot run its token-retirement finally block.",
-                "Residual read capabilities last until TTL expiry or private fixture cleanup.",
+                "TTL expiry is a separate backstop. Residual credential rows can remain until",
+                "later issuance prunes expired rows or the private fixture is removed.",
+                "Read authority is checked against the current lease: expiry, cancellation or",
+                "a different attempt denies the old credential even while its row TTL is live.",
+                "SIGKILL itself does not instantly end the lease; "
+                "the probe observes natural expiry.",
             ]
         lines.append("")
     lines += [
@@ -473,8 +493,9 @@ async def run_benchmark(output: Path, config: BenchmarkConfig) -> dict[str, Any]
     output = output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=False)
     report: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "benchmark_type": "secure_worker_fixture_runtime",
+        "capability_authorization": "live_attempt_lease",
         "status": "running",
         "started_at": datetime.now(UTC).isoformat(),
         "provider": "fixture",

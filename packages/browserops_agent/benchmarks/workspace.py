@@ -39,6 +39,8 @@ class RequestGate:
     application authentication and response handling still run after release.
     Binding/identity routes cannot be selected. Each held request has a deadline,
     and release wakes old waiters even if another gate is armed immediately.
+    The first matching request's service credential is held only in controller
+    memory for an actual HTTP authorization probe, never in reports or logs.
     """
 
     def __init__(self) -> None:
@@ -48,6 +50,8 @@ class RequestGate:
         self._release: threading.Event | None = None
         self._path: str | None = None
         self._timeout_seconds = 30.0
+        self._service_token: str | None = None
+        self._capture_complete = False
 
     def arm(self, path: str, *, timeout_seconds: float = 30.0) -> threading.Event:
         if (
@@ -71,6 +75,8 @@ class RequestGate:
             self._release = threading.Event()
             self.reached = threading.Event()
             self.timed_out = threading.Event()
+            self._service_token = None
+            self._capture_complete = False
             return self.reached
 
     def release(self) -> None:
@@ -78,6 +84,17 @@ class RequestGate:
             if self._release is not None:
                 self._release.set()
             self._path = None
+            self._service_token = None
+
+    def take_service_token(self) -> str | None:
+        """Transfer the first request credential to its private controller once.
+
+        This is not exported evidence. A malformed or ambiguous header never
+        becomes a credential, and later/replacement attempts cannot overwrite it.
+        """
+        with self._lock:
+            token, self._service_token = self._service_token, None
+            return token
 
     async def wait(self, scope: Scope, send: Send) -> bool:
         with self._lock:
@@ -90,6 +107,17 @@ class RequestGate:
                 return True
             released, reached = self._release, self.reached
             timed_out, timeout = self.timed_out, self._timeout_seconds
+            if not self._capture_complete:
+                self._capture_complete = True
+                headers = [
+                    value
+                    for name, value in scope.get("headers", [])
+                    if name.lower() == b"authorization"
+                ]
+                if len(headers) == 1:
+                    match = re.fullmatch(rb"Bearer (bow_[A-Za-z0-9_-]{43})", headers[0])
+                    if match is not None:
+                        self._service_token = match[1].decode("ascii")
         assert released is not None
         reached.set()
         deadline = time.monotonic() + timeout

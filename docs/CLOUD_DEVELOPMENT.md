@@ -66,6 +66,10 @@ deadline. It checks independent answers and artifacts, real cancellation and
 natural lease recovery after SIGKILL. It does not depend on the test/evaluation
 job and runs the full profile on its own runner. A failure in either job fails
 Cloud CI; there is no numeric speed threshold or relaxed benchmark acceptance.
+Round 10 additionally probes the real worker bearer through HTTP before the fault
+and after committed cancellation or natural lease expiry/takeover. A remaining
+TTL-live token row is reported separately from actual HTTP read authority. The
+token is held only in private fixture memory and is never exported.
 
 CodeQL runs on pushes, pull requests, and a weekly schedule. Dependabot checks Python and GitHub Actions dependencies weekly.
 
@@ -76,6 +80,8 @@ fixture integrity, and the implemented Chromium namespace boundary on that runne
 Round 8 includes raw browser network/file probes after route-hook bypass, positive
 unisolated browser controls, descriptor isolation, and parent-death tests.
 Round 9 adds per-commit runtime observations and real fault recovery measurements.
+Round 10 adds lease-bound capability migration, cross-connection read/revocation
+serialization, HTTP race tests and actual old-bearer denial. See [Round 10](ROUND10.md).
 The gate checks correctness and bounded completion; it does not enforce a speed
 threshold on hosted runners. Default P95/P99 values are maxima of only 12 measured
 samples per concurrency level, not production tail-latency guarantees. See
@@ -104,8 +110,8 @@ reports even when execution fails:
 
 | Artifact | Contents |
 |---|---|
-| `browserops-round9-evidence` | JUnit, screenshots, `artifacts/isolation` kernel/browser facts and provider-free evaluation results |
-| `browserops-round9-runtime` | Runtime benchmark reports, raw samples and whitelisted attempt evidence |
+| `browserops-round10-evidence` | JUnit, screenshots, `artifacts/isolation` kernel/browser facts and provider-free evaluation results |
+| `browserops-round10-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
 
 Private benchmark databases/control state are not exported. Inspect both jobs,
 their artifacts and CodeQL for the same latest commit; preflight records the
@@ -114,8 +120,10 @@ runtime runner keeps preceding test/evaluation activity outside the benchmark
 job. The fresh-runner investigation still reproduced a four-worker warmup failure
 and produced strong thread/resource-pressure evidence under the existing 512
 `RLIMIT_NPROC` budget, without directly logging the kernel's rejection cause.
-The headless-shell selection correction keeps that limit and the full benchmark
-profile unchanged; its cloud acceptance remains pending. See the
+The headless-shell selection correction kept that limit and the full benchmark
+profile unchanged and passed both jobs at
+[`f870fd6`](https://github.com/volcano-code/BrowserOps/actions/runs/47336467051).
+See the
 [recorded investigation](ROUND9.md#recorded-cloud-investigations) for the failed
 run and the diagnostic limits.
 

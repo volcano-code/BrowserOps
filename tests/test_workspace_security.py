@@ -132,6 +132,20 @@ def seed_approval(workspace: WorkspaceContext, marker: str = "security-proposal"
     return approval
 
 
+def issue_capability(environment: SecureEnvironment) -> str:
+    """Exercise the real worker contract instead of a workspace-wide bearer."""
+    context = environment.acme
+    run_id = "RUN-CAPABILITY-" + uuid4().hex
+    seed_run(environment, context, run_id)
+    run = context.store.claim_next_agent_run(
+        run_id, worker_id="security-test-worker", lease_seconds=60
+    )
+    assert run is not None
+    return environment.identity.issue_service_token(
+        context.id, environment.user["id"], context=context, run=run
+    )
+
+
 def test_default_import_is_secure_even_when_regression_suite_uses_demo_mode(tmp_path) -> None:
     environment = os.environ.copy()
     for name in ("BROWSEROPS_AUTH_MODE", "BROWSEROPS_ALLOW_INSECURE_HTTP"):
@@ -563,7 +577,7 @@ def test_ambiguous_headers_and_invalid_credentials_never_fall_back_to_session(se
         ).status_code
         == 401
     )
-    capability = secured.identity.issue_service_token("acme", secured.user["id"])
+    capability = issue_capability(secured)
     for cookie_header in (
         f"{secured.config.cookie_name}={token}; {secured.config.cookie_name} = {token}",
         f"{secured.config.cookie_name} = {token}; {secured.config.cookie_name}={token}",
@@ -601,7 +615,7 @@ def test_ambiguous_headers_and_invalid_credentials_never_fall_back_to_session(se
 
 
 def test_worker_capability_is_bound_to_one_workspace_and_business_reads_only(secured) -> None:
-    token = secured.identity.issue_service_token("acme", secured.user["id"])
+    token = issue_capability(secured)
     client = secured.client
     client.cookies.clear()
     headers = {"Authorization": f"Bearer {token}", "X-Workspace-ID": "acme"}

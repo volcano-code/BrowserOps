@@ -232,7 +232,7 @@ async def test_browser_refuses_altered_download_bytes(secure_workbench: SecureWo
         )
         page = await browser.new_page()
         downloads: list[Download] = []
-        page.on("download", downloads.append)
+        page.on("download", lambda download: downloads.append(download))
         try:
             await login(page, workbench)
             await open_evidence(page)
@@ -283,7 +283,7 @@ async def test_workspace_switch_discards_late_download_at_each_async_boundary(
         page = await browser.new_page()
         downloads: list[Download] = []
         errors: list[str] = []
-        page.on("download", downloads.append)
+        page.on("download", lambda download: downloads.append(download))
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             await login(page, workbench)

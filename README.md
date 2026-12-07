@@ -294,6 +294,7 @@ service/resource limits, operational controls and a deployment-specific threat r
 
 ## Project references
 
+- [Round 12 durable evidence, access and retention](docs/ROUND12.md)
 - [Round 11 business joins and repeatable acceptance](docs/ROUND11.md)
 - [Round 10 lease-bound worker read capabilities](docs/ROUND10.md)
 - [Round 9 secure runtime benchmarks and real fault measurements](docs/ROUND9.md)

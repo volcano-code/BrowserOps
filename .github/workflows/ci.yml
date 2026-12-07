@@ -55,6 +55,12 @@ jobs:
         run: uv run --no-sync pyright
       - name: Workbench JavaScript syntax
         run: node --check packages/browserops_demo/static/app.js
+      - name: Exercise durable evidence export, restore, permissions, and retention
+        run: uv run --no-sync python scripts/check_evidence_vault.py
+      - name: Independently verify the downloaded portable evidence
+        run: >-
+          uv run --no-sync python -m browserops_demo.evidence_cli verify
+          artifacts/evidence-vault/acceptance/verified-api.zip
       - name: Validate existing OpsBench workflow fixtures
         run: uv run --no-sync python evals/opsbench/validate_tasks.py
       - name: Run versioned business OpsBench across three repetitions
@@ -73,13 +79,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round11-evidence
+          name: browserops-round12-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
             artifacts/security-*.png
             artifacts/operations-*.png
             artifacts/isolation/**
+            artifacts/evidence-vault/**
             artifacts/opsbench/**
             !artifacts/opsbench/demo-server/**
           if-no-files-found: warn
@@ -128,7 +135,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round11-runtime
+          name: browserops-round12-runtime
           path: |
             artifacts/runtime-benchmark/report.json
             artifacts/runtime-benchmark/report.md

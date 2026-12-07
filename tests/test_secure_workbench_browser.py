@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import socket
@@ -20,6 +21,7 @@ from playwright.async_api import Page, Route, async_playwright, expect
 from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.trace import verify_journal
 from browserops_agent.worker import process_one_run
+from browserops_core.evidence import verify_evidence_archive
 from browserops_demo.app import create_app
 from browserops_demo.identity import IdentityStore
 from browserops_demo.security import SecurityConfig
@@ -162,12 +164,33 @@ async def test_secure_workbench_login_queue_verified_result_and_logout(
                 identity=workbench.identity,
             )
             assert result is not None and result["status"] == "verified"
+            assert result["evidence"]["status"] == "ready", result["evidence"]
             await expect(card.locator("[data-run-status]")).to_have_text("Verified", timeout=10000)
             await card.locator("[data-run-detail]").click()
             await expect(page.locator(".agent-result-table tbody tr")).to_have_count(1)
             await expect(page.locator(".agent-result-table tbody")).to_contain_text("Alpha | ")
             await expect(page.locator(".agent-result-table tbody")).not_to_contain_text("Beta | ")
             await expect(page.locator(".agent-grade")).to_contain_text("Passed")
+            await expect(page.locator('[data-evidence-status="ready"]')).to_have_text("Saved")
+            async with page.expect_download() as download_event:
+                await page.locator("[data-evidence-download]").click()
+            download = await download_event.value
+            evidence_output = Path("artifacts/evidence-vault")
+            evidence_output.mkdir(parents=True, exist_ok=True)
+            exported = evidence_output / "verified-ui.zip"
+            await download.save_as(str(exported))
+            exported_bytes = exported.read_bytes()
+            assert hashlib.sha256(exported_bytes).hexdigest() == result["evidence"][
+                "archive_sha256"
+            ]
+            manifest = verify_evidence_archive(exported_bytes)
+            assert manifest["run_id"] == run["id"] and manifest["terminal_status"] == "verified"
+            assert manifest["evidence_kind"] == "completed"
+            assert manifest["business_reverified"] is False
+            (evidence_output / "verified-ui-manifest.json").write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+            )
+            await expect(page.locator("#notice")).to_contain_text("verified and downloaded")
             await page.screenshot(path=screenshot_path("verified-desktop"), full_page=True)
             await page.set_viewport_size({"width": 390, "height": 844})
             await page.screenshot(path=screenshot_path("verified-mobile"), full_page=True)
@@ -225,6 +248,11 @@ async def test_viewer_controls_cannot_submit_cancel_propose_or_decide(
             await expect(page.locator("#agent-task-id")).to_be_disabled()
             await expect(page.locator('[data-run-id="RUN-VIEWER-READONLY"]')).to_be_visible()
             await expect(page.locator("[data-cancel-run]")).to_have_count(0)
+            await page.locator("[data-run-detail]").first.click()
+            await expect(page.locator("[data-evidence-download]")).to_have_count(0)
+            await expect(page.locator(".evidence-card")).to_contain_text(
+                "An operator, approver, or administrator"
+            )
             await page.locator("#agent-task-form").dispatch_event("submit")
             assert len(queue.list_agent_runs()) == 1
             session = await (await page.request.get(f"{workbench.origin}/api/auth/session")).json()

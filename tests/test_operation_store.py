@@ -528,8 +528,11 @@ def test_migration_preserves_legacy_business_and_does_not_invent_approval_proven
     before = old.list_approvals(), old.list_followups()
     old.close()
     with sqlite3.connect(path) as database:
+        # Reconstruct the legacy approval protocol only. Other independent
+        # schema versions must retain their own integrity/audit triggers.
         for row in database.execute(
-            "SELECT name FROM sqlite_master WHERE type='trigger'"
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name IN ('approval_operations','operation_events','approvals','followups')"
         ).fetchall():
             database.execute(f'DROP TRIGGER "{row[0]}"')
         database.execute("DROP TABLE operation_events")

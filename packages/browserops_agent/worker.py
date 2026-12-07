@@ -428,7 +428,7 @@ async def process_one_run_async(
             )
         elif workspace_id is not None or registry is not None or identity is not None:
             raise ValueError("demo workers cannot accept secure workspace configuration")
-        return await _process_one_run_async(
+        result = await _process_one_run_async(
             output_root,
             run_id,
             queue=queue,
@@ -439,6 +439,21 @@ async def process_one_run_async(
             identity=identity,
             origin=origin,
         )
+        if result is not None and context is not None:
+            try:
+                result["evidence"] = await asyncio.to_thread(
+                    context.store.get_evidence_status,
+                    result["run_id"],
+                    workspace_id=context.id,
+                    data_binding=context.data_binding,
+                )
+            except Exception:
+                # Evidence availability is independent from business success.
+                # A storage outage must not invent or downgrade a terminal result.
+                result["evidence"] = {
+                    "status": "unavailable", "error_code": "evidence_storage_unavailable"
+                }
+        return result
     finally:
         if owned_registry and registry is not None:
             registry.close()
@@ -644,7 +659,46 @@ async def _process_one_run_async(
             with suppress(asyncio.CancelledError):
                 await waiter
         if service_token is not None and identity is not None:
-            identity.revoke_service_token(service_token)
+            try:
+                identity.revoke_service_token(service_token)
+            except Exception:
+                # A committed terminal/cancelled/replaced lease denies this
+                # capability independently of token-row cleanup. If storage also
+                # prevented that transition, ordinary lease/TTL limits still
+                # apply. Preserve any committed result and recover after exit.
+                print(
+                    json.dumps({
+                        "run_id": run["id"],
+                        "error_code": "service_token_cleanup_unavailable",
+                    }),
+                    file=sys.stderr,
+                    flush=True,
+                )
+        if context is not None:
+            # Capture only after all child shutdown paths have completed. The
+            # terminal-attempt fence also prevents an old supervisor from sealing
+            # a replacement worker's directory. Recovery after process death is a
+            # host-only reconcile operation, never another browser execution.
+            from browserops_demo.evidence_lifecycle import reconcile_terminal_evidence
+
+            try:
+                await asyncio.to_thread(
+                    reconcile_terminal_evidence,
+                    context,
+                    run["id"],
+                    expected_attempt=run["attempt_count"],
+                )
+            except Exception:
+                # No raw path, credential or provider exception is printed. The
+                # API exposes missing/failed evidence separately from run status.
+                print(
+                    json.dumps({
+                        "run_id": run["id"],
+                        "error_code": "evidence_capture_unavailable",
+                    }),
+                    file=sys.stderr,
+                    flush=True,
+                )
 
 
 def process_one_run(

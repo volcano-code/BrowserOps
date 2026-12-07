@@ -27,7 +27,7 @@ the read-only agent**.
 | Tools | Customer lookup, customer filtering, ticket filtering, page observation, screenshots |
 | Browser controls | Mandatory rootless Chromium isolation for secure workers; independent host read broker, reviewed endpoint policy, redirect and WebSocket blocking |
 | Verification | Complete answer records, dual-source join grounding, versioned acceptance contracts and optional independent read-only database grading |
-| Evidence | Per-run event journal, run summary, browser/isolation reports, blocked requests, requested screenshots |
+| Evidence | Immutable workspace ZIP archives, bounded offline verification, role-based downloads, retention and transactional audit export |
 | Evaluation | 30 public business cases, repeatable ordering, complete failure accounting, per-goal/task statistics and replayable contract-bound evidence |
 | Runtime measurements | Reproducible secure-worker batches, event-derived latency, verified-task throughput, real cancellation and supervisor-crash recovery |
 
@@ -102,6 +102,13 @@ results in their own tables; candidate selection does not create follow-ups.
 See [Round 3](docs/ROUND3.md) for provider and execution budgets, and
 [Round 11](docs/ROUND11.md) for business goals, versioned acceptance and repeated
 evaluation.
+
+Secure queued attempts also save execution evidence in their workspace database.
+The task detail view shows capture status, expiry and a verified ZIP download for
+operators, approvers and administrators. Administrators can manage future archive
+retention and export the evidence audit. Host reconciliation can recover a missed
+capture without repeating the task. See [Round 12](docs/ROUND12.md) for the portable
+archive format, access matrix, quota, retention scope and recovery commands.
 
 ## Optional real model adapter
 
@@ -287,6 +294,7 @@ service/resource limits, operational controls and a deployment-specific threat r
 
 ## Project references
 
+- [Round 12 durable evidence, access and retention](docs/ROUND12.md)
 - [Round 11 business joins and repeatable acceptance](docs/ROUND11.md)
 - [Round 10 lease-bound worker read capabilities](docs/ROUND10.md)
 - [Round 9 secure runtime benchmarks and real fault measurements](docs/ROUND9.md)

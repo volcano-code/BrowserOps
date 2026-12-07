@@ -18,7 +18,7 @@ the agent has no tools for them.
 | Browser execution | Rootless Chromium namespaces for secure workers, host read broker, guarded Playwright tools | Deployment resource quotas, broader sandbox threat validation |
 | Approval | Immutable customer snapshot and payload, revocable authority, separate human-approved execution, atomic local receipt and readback | Approved agent write tools after isolation gates; remote connector reconciliation |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
-| Evidence | Per-attempt hash journals, summaries, browser evidence, screenshots, transactional queue events | Durable object storage, signatures, retention, access controls |
+| Evidence | Per-attempt journals/reports/screenshots, immutable workspace ZIP storage, role-based downloads, retention and transactional audit export | Replicated object storage, signatures, deployment backup and source-directory retention |
 | Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, remote write-outcome reconciliation, deployment process isolation |
 | Evaluation | Executable read-only suite and adversarial integration tests | Independent live-model comparisons and broader unseen tasks |
 
@@ -267,8 +267,20 @@ Each run stores a summary, ordered event journal, browser evidence, blocked requ
 and any requested screenshots. The journal links canonical payload hashes and a
 terminal hash in the run summary. Replay checks recorded integrity without executing
 tools. Hashes expose accidental changes and broken ordering; an attacker able to
-rewrite all artifacts can recompute them. No signature, external timestamp, or
-immutable storage guarantee is claimed.
+rewrite all artifacts can recompute them. No signature or external timestamp is
+claimed.
+
+For secure queued runs, Round 12 seals the current terminal attempt into a bounded
+portable ZIP after child shutdown. Archive bytes, manifest, digest and capture
+receipt commit together in the workspace SQLite database. Ready archives are
+immutable through the supported API and database triggers; current-session role
+checks and an atomic access receipt gate each download. A separate capture status
+allows host reconciliation without changing a verified business result or
+rerunning the browser. Expired archives are denied immediately and an explicit
+administrator prune clears their BLOB while retaining metadata and audit history.
+These controls do not prevent a host administrator from replacing database files
+or schema. Original capture directories and external copies have separate
+retention. See [Round 12](ROUND12.md) for exact integrity and durability boundaries.
 
 ## Cloud engineering and later stages
 

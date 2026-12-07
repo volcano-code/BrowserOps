@@ -8,9 +8,9 @@ const session = {
 };
 const rolePermissions = {
   viewer: ["read"],
-  operator: ["read", "agent.submit", "agent.cancel", "proposal.create", "operation.execute"],
-  approver: ["read", "approval.decide"],
-  admin: ["read", "agent.submit", "agent.cancel", "proposal.create", "approval.decide", "operation.execute", "members.manage", "audit.read"]
+  operator: ["read", "agent.submit", "agent.cancel", "proposal.create", "operation.execute", "evidence.read"],
+  approver: ["read", "approval.decide", "evidence.read"],
+  admin: ["read", "agent.submit", "agent.cancel", "proposal.create", "approval.decide", "operation.execute", "members.manage", "audit.read", "evidence.read", "evidence.manage"]
 };
 const can = (permission) => session.authenticated && (rolePermissions[session.role] || []).includes(permission);
 const staleRequest = () => new DOMException("Workspace request was superseded", "AbortError");
@@ -20,6 +20,7 @@ const agentView = {
   refresh: null, timer: null, detailId: null, detailVersion: 0,
   submission: null, cancelling: new Set(), listHtml: null, detailHtml: null, defaultInstruction: null
 };
+const evidenceView = { downloading: new Set(), prunePreview: null, auditCursor: 0, auditThrough: null, busy: false };
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -69,6 +70,16 @@ function clearWorkspace() {
   agentView.detailHtml = null;
   agentView.submission = null;
   agentView.cancelling.clear();
+  evidenceView.downloading.clear();
+  evidenceView.prunePreview = null;
+  evidenceView.auditCursor = 0;
+  evidenceView.auditThrough = null;
+  evidenceView.busy = false;
+  $("#evidence-controls").querySelectorAll("button").forEach((button) => { button.disabled = false; });
+  $("#evidence-prune-result").textContent = "";
+  $("#evidence-prune-confirm").hidden = true;
+  $("#evidence-policy-summary").textContent = "";
+  $("#evidence-audit-note").textContent = "Each export contains up to 1,000 events, in order.";
   operationView.busy.clear();
   operationView.uncertain.clear();
   operationView.proposal = null;
@@ -567,7 +578,27 @@ const eventLabel = (kind) => ({
   failed: "Task failed", legacy_worker_interrupted: "Previous worker interrupted"
 })[kind] || kind.replaceAll("_", " ");
 
-function renderAgentDetail(run, events) {
+function renderEvidence(run, evidence) {
+  if (session.mode === "demo") return "";
+  const labels = {
+    pending: "Waiting for the attempt to finish", not_captured: "Awaiting archive capture",
+    not_available: "No attempt evidence", ready: "Saved", expired: "Retention period ended",
+    pruned: "Expired archive removed", failed: "Archive capture needs attention",
+    unavailable: "Evidence status is unavailable"
+  };
+  const download = evidence.status === "ready" && can("evidence.read")
+    ? `<button class="button button-secondary" data-evidence-download="${escapeHtml(run.id)}" data-evidence-sha="${escapeHtml(evidence.archive_sha256)}" ${evidenceView.downloading.has(run.id) ? "disabled" : ""}>${evidenceView.downloading.has(run.id) ? "Preparing download…" : "Download evidence ZIP"}</button>` : "";
+  return `<section class="evidence-card" aria-label="Execution evidence">
+    <div class="evidence-heading"><h3>Execution evidence</h3><strong data-evidence-status="${escapeHtml(evidence.status)}">${escapeHtml(labels[evidence.status] || evidence.status)}</strong></div>
+    <p class="muted-copy">${evidence.evidence_kind === "diagnostic" ? "Diagnostic record for an interrupted or failed attempt." : "Execution logs, recorded results, and available screenshots."}</p>
+    ${evidence.size_bytes ? `<p class="muted-copy">${escapeHtml((evidence.size_bytes / 1024).toFixed(1))} KiB · Available until ${escapeHtml(runTimeLabel(evidence.expires_at))}</p>` : ""}
+    ${evidence.archive_sha256 ? `<details><summary>Archive fingerprint</summary><code class="evidence-digest">${escapeHtml(evidence.archive_sha256)}</code></details>` : ""}
+    ${download}${!can("evidence.read") ? '<p class="muted-copy">An operator, approver, or administrator can download execution evidence.</p>' : ""}
+    ${evidence.error_code ? `<p class="agent-error">${escapeHtml(evidence.error_code)}</p>` : ""}
+  </section>`;
+}
+
+function renderAgentDetail(run, events, evidence) {
   const rows = run.result?.answer?.rows;
   const groups = Array.isArray(rows) ? [
     ["Customers", rows.filter((row) => !Object.hasOwn(row, "customer_id"))],
@@ -596,6 +627,7 @@ function renderAgentDetail(run, events) {
     ${run.result?.grade ? `<p class="agent-grade">Independent verification: <strong>${run.result.grade.passed ? "Passed" : "Failed"}</strong>${run.result.grade.codes?.length ? ` · ${escapeHtml(run.result.grade.codes.join(", "))}` : ""}</p>` : ""}
     <h3 class="agent-detail-heading">Query results</h3>
     ${run.result?.answer?.as_of ? `<p class="muted-copy">Dataset date: ${escapeHtml(run.result.answer.as_of)}</p>` : ""}${resultTable}
+    ${renderEvidence(run, evidence)}
     <h3 class="agent-detail-heading">Activity</h3>
     <ol class="agent-timeline">${events.map((event) => `<li><div><strong>${escapeHtml(eventLabel(event.kind))}</strong><span>${event.attempt_count ? `Attempt ${escapeHtml(event.attempt_count)} · ` : ""}${escapeHtml(runTimeLabel(event.created_at))}</span>${event.code ? `<small>${escapeHtml(event.code)}</small>` : ""}</div></li>`).join("") || '<li>No recorded activity.</li>'}</ol>`;
   const content = $("#agent-detail-content");
@@ -607,12 +639,75 @@ function renderAgentDetail(run, events) {
 
 async function loadAgentDetail(runId) {
   const version = ++agentView.detailVersion;
-  const [record, events] = await Promise.all([
+  const [record, events, evidence] = await Promise.all([
     api(`/api/agent/runs/${encodeURIComponent(runId)}`),
-    api(`/api/agent/runs/${encodeURIComponent(runId)}/events`)
+    api(`/api/agent/runs/${encodeURIComponent(runId)}/events`),
+    session.mode === "demo" ? Promise.resolve({ evidence: {} })
+      : api(`/api/agent/runs/${encodeURIComponent(runId)}/evidence`).catch((error) => {
+        if (error.name === "AbortError" || error.status === 401 || error.status === 403 || error.status === 404) throw error;
+        return { evidence: { status: "unavailable" } };
+      })
   ]);
   if (version !== agentView.detailVersion || agentView.detailId !== runId || state.view !== "agent-runs") return;
-  renderAgentDetail(record.run, events.items);
+  renderAgentDetail(record.run, events.items, evidence.evidence);
+}
+
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadEvidence(runId, expectedSha) {
+  if (!can("evidence.read") || session.mode === "demo" || evidenceView.downloading.has(runId)) return;
+  const generation = session.generation;
+  evidenceView.downloading.add(runId);
+  document.querySelectorAll(`[data-evidence-download="${CSS.escape(runId)}"]`).forEach((button) => { button.disabled = true; });
+  try {
+    const response = await fetch(`/api/agent/runs/${encodeURIComponent(runId)}/evidence/download`, {
+      headers: { "X-Workspace-ID": session.workspaceId },
+      credentials: "same-origin", cache: "no-store", signal: session.controller.signal
+    });
+    if (!currentScope(generation)) throw staleRequest();
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      if (!currentScope(generation)) throw staleRequest();
+      if (response.status === 401) showLogin("Your session ended. Sign in again.");
+      throw new Error(body.detail || `Download failed (${response.status})`);
+    }
+    const sha = response.headers.get("X-Evidence-SHA256");
+    if (!/^[a-f0-9]{64}$/.test(sha || "") || sha !== expectedSha) throw new Error("Archive fingerprint changed. Refresh the task before downloading.");
+    if (!response.body) throw new Error("The archive response was empty.");
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (!currentScope(generation)) { await reader.cancel(); throw staleRequest(); }
+      if (done) break;
+      total += value.byteLength;
+      if (total > 64 * 1024 * 1024) { await reader.cancel(); throw new Error("Archive exceeds the download limit."); }
+      chunks.push(value);
+    }
+    const blob = new Blob(chunks, { type: "application/zip" });
+    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    const actual = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+    if (!currentScope(generation)) throw staleRequest();
+    if (actual !== sha) throw new Error("Archive verification failed. No file was saved.");
+    saveBlob(blob, `${runId}-evidence.zip`);
+    notice("Evidence archive verified and downloaded.");
+  } catch (error) {
+    reportError(error);
+  } finally {
+    if (currentScope(generation)) {
+      evidenceView.downloading.delete(runId);
+      agentView.detailHtml = null;
+      if (agentView.detailId === runId) await loadAgentDetail(runId).catch(reportError);
+    }
+  }
 }
 
 async function openAgentDetail(runId) {
@@ -913,8 +1008,8 @@ async function refreshAll() {
 
 async function loadWorkspaceAccess() {
   if (!can("members.manage") || session.mode === "demo") return;
-  const [members, audit] = await Promise.all([
-    api("/api/workspace/members"), api("/api/workspace/audit?limit=50")
+  const [members, audit, evidence] = await Promise.all([
+    api("/api/workspace/members"), api("/api/workspace/audit?limit=50"), api("/api/evidence/policy")
   ]);
   $("#member-rows").innerHTML = members.items.map((member) => `
     <tr>
@@ -924,6 +1019,50 @@ async function loadWorkspaceAccess() {
     </tr>`).join("");
   $("#audit-rows").innerHTML = audit.items.map((event) => `
     <tr><td>${escapeHtml(runTimeLabel(event.created_at))}</td><td>${escapeHtml(event.action)}</td><td>${escapeHtml(event.user_id || "—")}</td><td>${escapeHtml(event.outcome)}</td><td>${escapeHtml(event.target || "—")}</td></tr>`).join("") || '<tr><td colspan="5" class="empty">No recorded activity.</td></tr>';
+  $("#evidence-retention-days").value = evidence.policy.retention_days;
+  $("#evidence-policy-summary").textContent = `${(evidence.policy.stored_bytes / 1024 / 1024).toFixed(2)} MiB stored of ${(evidence.policy.quota_bytes / 1024 / 1024).toFixed(0)} MiB. Changes apply to newly saved archives.`;
+}
+
+async function manageEvidence(action, event) {
+  event?.preventDefault();
+  if (!can("evidence.manage") || session.mode === "demo" || evidenceView.busy) return;
+  const generation = session.generation;
+  evidenceView.busy = true;
+  $("#evidence-controls").querySelectorAll("button").forEach((button) => { button.disabled = true; });
+  try {
+    if (action === "policy") {
+      const retention = Number($("#evidence-retention-days").value);
+      if (!Number.isInteger(retention) || retention < 1 || retention > 365) throw new Error("Choose a retention period from 1 to 365 days.");
+      await api("/api/evidence/policy", { method: "PUT", body: JSON.stringify({ retention_days: retention }) });
+      notice("Retention period saved for future archives.");
+    } else if (action === "preview" || action === "prune") {
+      if (action === "prune" && !evidenceView.prunePreview) return;
+      const result = await api("/api/evidence/prune", { method: "POST", body: JSON.stringify({ dry_run: action === "preview", limit: 100 }) });
+      evidenceView.prunePreview = action === "preview" && result.count > 0 ? result : null;
+      $("#evidence-prune-confirm").hidden = !evidenceView.prunePreview;
+      $("#evidence-prune-result").textContent = action === "preview"
+        ? `${result.count} expired archives can be removed in this batch. Active archives remain available.`
+        : `${result.count} expired archives removed. Audit records and fingerprints are retained.${result.has_more ? " Preview another batch to continue." : ""}`;
+    } else if (action === "audit") {
+      const boundary = evidenceView.auditThrough === null ? "" : `&through_id=${evidenceView.auditThrough}`;
+      const page = await api(`/api/evidence/audit/export?after_id=${evidenceView.auditCursor}&limit=1000${boundary}`);
+      if (!currentScope(generation)) throw staleRequest();
+      saveBlob(new Blob([JSON.stringify(page, null, 2) + "\n"], { type: "application/json" }), `${session.workspaceId}-evidence-audit-${evidenceView.auditCursor}.json`);
+      evidenceView.auditCursor = page.has_more ? page.next_after_id : 0;
+      evidenceView.auditThrough = page.has_more ? page.through_id : null;
+      $("#evidence-audit-note").textContent = page.has_more
+        ? "This page was exported. Click again to download the next page."
+        : "Audit export complete. The next click starts a new export.";
+    }
+    await loadWorkspaceAccess();
+  } catch (error) {
+    reportError(error);
+  } finally {
+    if (currentScope(generation)) {
+      evidenceView.busy = false;
+      $("#evidence-controls").querySelectorAll("button").forEach((button) => { button.disabled = false; });
+    }
+  }
 }
 
 async function updateMember(userId, remove = false) {
@@ -944,7 +1083,7 @@ async function updateMember(userId, remove = false) {
 }
 
 document.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-view], [data-propose], [data-decision], [data-run-detail], [data-cancel-run], [data-close-proposal], [data-member-save], [data-member-remove], [data-operation-action], [data-operation-history]");
+  const target = event.target.closest("[data-view], [data-propose], [data-decision], [data-run-detail], [data-cancel-run], [data-close-proposal], [data-member-save], [data-member-remove], [data-operation-action], [data-operation-history], [data-evidence-download]");
   if (!target || target.disabled) return;
   if (target.hasAttribute("data-close-proposal")) $("#proposal-dialog").close();
   if (target.dataset.view) setView(target.dataset.view);
@@ -953,6 +1092,7 @@ document.addEventListener("click", (event) => {
   if (target.dataset.operationAction) actOnOperation(target.dataset.operationAction, target.dataset.operationId);
   if (target.dataset.operationHistory) loadOperationHistory(target.dataset.operationHistory);
   if (target.dataset.runDetail) openAgentDetail(target.dataset.runDetail);
+  if (target.dataset.evidenceDownload) downloadEvidence(target.dataset.evidenceDownload, target.dataset.evidenceSha);
   if (target.dataset.cancelRun) cancelAgentTask(target.dataset.cancelRun);
   if (target.dataset.memberSave) updateMember(target.dataset.memberSave);
   if (target.dataset.memberRemove) updateMember(target.dataset.memberRemove, true);
@@ -983,6 +1123,10 @@ $("#ticket-status").addEventListener("change", () => loadTickets().catch(reportE
 $("#login-form").addEventListener("submit", signIn);
 $("#logout-button").addEventListener("click", signOut);
 $("#workspace-select").addEventListener("change", (event) => selectWorkspace(event.target.value));
+$("#evidence-retention-form").addEventListener("submit", (event) => manageEvidence("policy", event));
+$("#evidence-prune-preview").addEventListener("click", () => manageEvidence("preview"));
+$("#evidence-prune-confirm").addEventListener("click", () => manageEvidence("prune"));
+$("#evidence-audit-export").addEventListener("click", () => manageEvidence("audit"));
 
 updateAgentGoalFields(false);
 bootstrapSession();

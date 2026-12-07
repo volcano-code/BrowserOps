@@ -17,9 +17,16 @@ PERMISSIONS = MappingProxyType(
     {
         "viewer": frozenset({"read"}),
         "operator": frozenset(
-            {"read", "agent.submit", "agent.cancel", "proposal.create", "operation.execute"}
+            {
+                "read",
+                "agent.submit",
+                "agent.cancel",
+                "proposal.create",
+                "operation.execute",
+                "evidence.read",
+            }
         ),
-        "approver": frozenset({"read", "approval.decide"}),
+        "approver": frozenset({"read", "approval.decide", "evidence.read"}),
         "admin": frozenset(
             {
                 "read",
@@ -30,6 +37,8 @@ PERMISSIONS = MappingProxyType(
                 "operation.execute",
                 "members.manage",
                 "audit.read",
+                "evidence.read",
+                "evidence.manage",
             }
         ),
     }

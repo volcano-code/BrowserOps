@@ -117,7 +117,8 @@ boundary; Python/Node and the independent grader remain trusted host processes.
 - [x] Bind attempt capabilities to active leases and guard actual business reads; verify HTTP denial after cancellation or natural lease expiry/takeover while the old token TTL remains live (Round 10).
 - [ ] Measure larger repeated workloads on a specified staging host before setting service objectives or capacity claims.
 - [ ] Add external-connector verification and deployment-specific isolation/resource acceptance.
-- [ ] Durable evidence storage, access controls, retention, and audit export.
+- [x] Durable workspace evidence archives, role-based downloads, bounded portable verification, retention and audit export (Round 12).
+- [ ] Deployment-specific object storage, replication/backup acceptance, and host capture-directory retention.
 - [ ] Deployable packaging, release validation, and operational monitoring.
 - [ ] Introduce a durable workflow engine only when measured recovery needs justify it.
 

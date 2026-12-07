@@ -195,6 +195,19 @@
           <div class="panel"><div class="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Actions</th></tr></thead><tbody id="member-rows"></tbody></table></div></div>
           <div class="section-heading"><div><h2>Recent activity</h2><p>Server-recorded actions and access decisions for this workspace.</p></div></div>
           <div class="panel"><div class="table-wrap"><table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Outcome</th><th>Target</th></tr></thead><tbody id="audit-rows"></tbody></table></div></div>
+          <div class="section-heading"><div><h2>Execution evidence</h2><p>Manage saved archives and export their access history.</p></div></div>
+          <section id="evidence-controls" class="panel evidence-controls">
+            <p id="evidence-policy-summary" class="muted-copy"></p>
+            <form id="evidence-retention-form" class="evidence-retention-form">
+              <label>Retain new archives for (days) <input id="evidence-retention-days" type="number" min="1" max="365" value="30" required /></label>
+              <button class="button button-secondary" type="submit">Save retention period</button>
+            </form>
+            <p class="muted-copy">Expired archives cannot be downloaded. Removal clears saved archive content; fingerprints and audit history remain. Host capture directories are managed separately.</p>
+            <div class="evidence-actions"><button class="button button-secondary" id="evidence-prune-preview" type="button">Preview expired archives</button><button class="button button-quiet" id="evidence-prune-confirm" type="button" hidden>Remove expired archives</button></div>
+            <p id="evidence-prune-result" class="muted-copy" role="status" aria-live="polite"></p>
+            <button class="button button-secondary" id="evidence-audit-export" type="button">Export audit page</button>
+            <p id="evidence-audit-note" class="muted-copy">Each export contains up to 1,000 events, in order.</p>
+          </section>
         </section>
         </div>
 

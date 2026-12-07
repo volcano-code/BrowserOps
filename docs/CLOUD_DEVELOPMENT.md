@@ -57,6 +57,8 @@ The test/evaluation job performs:
 - Pyright type checking;
 - OpsBench fixture validation, 30 versioned public cases repeated three times with seed 11, and replay of all 90 journals;
 - JavaScript syntax and captured workbench/security screenshots;
+- real isolated execution followed by evidence export, fresh-database restore,
+  permission/retention checks and separate portable ZIP verification (Round 12);
 - Python bytecode compilation.
 
 The independent runtime job runs fixture-only secure worker benchmarks at 1/2/4
@@ -92,6 +94,15 @@ threshold on hosted runners. Default P95/P99 values are maxima of only 12 measur
 samples per concurrency level, not production tail-latency guarantees. See
 [the measurement protocol](ROUND9.md) for exact boundaries and failure accounting.
 
+Round 12 adds bounded, immutable evidence archives in the workspace database and
+authenticated download/retention/audit acceptance. Its restore probe removes the
+original workspace and capture tree before opening private SQLite backups in a
+fresh application. Its expiry probe advances only the fixture's vault clock. This
+does not establish cloud-object-storage replication, power-loss durability, full
+data erasure, or a cryptographic signature over execution claims. See
+[Round 12](ROUND12.md). Secure workers now perform host archive capture after
+terminal commit and shutdown; that work can affect subsequent task scheduling.
+
 The benchmark records resource snapshots around worker pools and batches, plus
 cleanup counts and sanitized browser startup-stage diagnostics. Owned-process
 observations run at a target interval of 100 milliseconds inside the measurement
@@ -115,8 +126,8 @@ reports even when execution fails:
 
 | Artifact | Contents |
 |---|---|
-| `browserops-round11-evidence` | JUnit, screenshots, kernel/browser facts, suite/contract manifests and 90 provider-free evaluation records with journals |
-| `browserops-round11-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
+| `browserops-round12-evidence` | JUnit, screenshots, kernel/browser facts, portable evidence ZIP/restore acceptance/audit export, and 90 provider-free evaluation records with journals |
+| `browserops-round12-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
 
 Private benchmark databases/control state are not exported. Inspect both jobs,
 their artifacts and CodeQL for the same latest commit; preflight records the

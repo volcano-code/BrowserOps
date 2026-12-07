@@ -12,11 +12,12 @@ from typing import Any
 
 from .agent_queue import AgentQueueStore
 from .data import CUSTOMERS, DATASET_AS_OF, TICKETS
+from .evidence_store import EvidenceStore
 from .operations import ApprovedOperationStore, OperationError
 from .sqlite_setup import enable_wal
 
 
-class DemoStore(AgentQueueStore, ApprovedOperationStore):
+class DemoStore(AgentQueueStore, ApprovedOperationStore, EvidenceStore):
     """A small persistent store for the demo SaaS and provider-free CI tests.
 
     SQLite is deliberately used for the first vertical slice. A shared production
@@ -36,9 +37,13 @@ class DemoStore(AgentQueueStore, ApprovedOperationStore):
         self._connection.execute("PRAGMA foreign_keys = ON")
         if self.db_path != ":memory:":
             enable_wal(self._connection)
+        # A sealed archive and its access receipt must survive a completed local
+        # SQLite commit. Filesystem/device durability still depends on the host.
+        self._connection.execute("PRAGMA synchronous = FULL")
         self._init_schema()
         self._init_agent_queue_schema()
         self._init_approved_operation_schema()
+        self._init_evidence_schema()
         self._seed_if_empty()
 
     @property

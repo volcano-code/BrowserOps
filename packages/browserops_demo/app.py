@@ -13,6 +13,7 @@ from threading import RLock
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Path as PathParameter
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browserops_agent.contracts import AgentTask
 
+from .evidence_service import EvidenceService
+from .evidence_store import EvidenceStoreError
 from .identity import (
     AuthenticationError,
     AuthorizationError,
@@ -84,6 +87,19 @@ class MembershipUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     role: Literal["viewer", "operator", "approver", "admin"]
+
+
+class EvidencePolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    retention_days: int = Field(ge=1, le=365)
+
+
+class EvidencePruneRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    dry_run: bool = True
+    limit: int = Field(default=100, ge=1, le=100)
 
 
 @dataclass(frozen=True)
@@ -244,6 +260,12 @@ def create_app(
 
     @application.exception_handler(AuthorizationError)
     async def operation_authority_revoked(_request: Request, exception: AuthorizationError):
+        return JSONResponse(
+            status_code=exception.status_code, content={"detail": exception.code}
+        )
+
+    @application.exception_handler(EvidenceStoreError)
+    async def invalid_evidence(_request: Request, exception: EvidenceStoreError):
         return JSONResponse(
             status_code=exception.status_code, content={"detail": exception.code}
         )
@@ -411,6 +433,11 @@ def create_app(
         if auth.context is None or identities is None or auth.session_token is None:
             raise HTTPException(status_code=403, detail="secure_operation_required")
         return ApprovedOperationService(auth.context, identities)
+
+    def evidence_service(auth: Authority) -> EvidenceService:
+        if auth.context is None or identities is None or auth.session_token is None:
+            raise HTTPException(status_code=403, detail="secure_evidence_required")
+        return EvidenceService(auth.context, identities)
 
     def reviewed_digest(decision: ApprovalDecision) -> str:
         if decision.payload_sha256 is None:
@@ -643,6 +670,94 @@ def create_app(
             for event in auth.store.list_agent_run_events(run_id)
         ]
         return {"items": events, "count": len(events)}
+
+    @application.get("/api/agent/runs/{run_id}/evidence")
+    def agent_run_evidence(
+        run_id: Annotated[str, PathParameter(pattern=r"^[A-Za-z0-9_-]{1,100}$")],
+        auth: Annotated[Authority, Depends(require("read"))],
+    ) -> dict[str, object]:
+        return {
+            "evidence": evidence_service(auth).status(
+                run_id, actor_id=auth.user_id, session_token=auth.session_token
+            )
+        }
+
+    @application.get("/api/agent/runs/{run_id}/evidence/download")
+    def download_agent_run_evidence(
+        run_id: Annotated[str, PathParameter(pattern=r"^[A-Za-z0-9_-]{1,100}$")],
+        auth: Annotated[Authority, Depends(require("evidence.read"))],
+    ) -> Response:
+        metadata, content = evidence_service(auth).download(
+            run_id, actor_id=auth.user_id, session_token=auth.session_token
+        )
+        return Response(
+            content=content,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="browserops-{run_id}.zip"',
+                "X-Evidence-SHA256": metadata["archive_sha256"],
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @application.get("/api/evidence/policy")
+    def evidence_policy(
+        auth: Annotated[Authority, Depends(require("evidence.manage"))],
+    ) -> dict[str, object]:
+        return {
+            "policy": evidence_service(auth).policy(
+                actor_id=auth.user_id, session_token=auth.session_token
+            )
+        }
+
+    @application.put("/api/evidence/policy")
+    def update_evidence_policy(
+        payload: EvidencePolicyUpdate,
+        auth: Annotated[Authority, Depends(require("evidence.manage"))],
+    ) -> dict[str, object]:
+        return {
+            "policy": evidence_service(auth).update_policy(
+                actor_id=auth.user_id,
+                session_token=auth.session_token,
+                retention_days=payload.retention_days,
+            )
+        }
+
+    @application.post("/api/evidence/prune")
+    def prune_evidence(
+        payload: EvidencePruneRequest,
+        auth: Annotated[Authority, Depends(require("evidence.manage"))],
+    ) -> dict[str, object]:
+        return evidence_service(auth).prune(
+            actor_id=auth.user_id,
+            session_token=auth.session_token,
+            dry_run=payload.dry_run,
+            limit=payload.limit,
+        )
+
+    @application.get("/api/evidence/audit/export")
+    def export_evidence_audit(
+        auth: Annotated[Authority, Depends(require("audit.read"))],
+        after_id: Annotated[int, Query(ge=0, le=9_223_372_036_854_775_807)] = 0,
+        through_id: Annotated[int | None, Query(ge=0, le=9_223_372_036_854_775_807)] = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+    ) -> JSONResponse:
+        page = evidence_service(auth).audit_export(
+            actor_id=auth.user_id,
+            session_token=auth.session_token,
+            after_id=after_id,
+            through_id=through_id,
+            limit=limit,
+        )
+        return JSONResponse(
+            content=page,
+            headers={
+                "Content-Disposition": 'attachment; filename="browserops-evidence-audit.json"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @application.api_route("/crm/customers", methods=["GET", "HEAD"])
     def customers(

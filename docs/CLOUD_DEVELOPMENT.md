@@ -55,7 +55,7 @@ The test/evaluation job performs:
 - pytest unit, identity, permission, isolation, worker, and real Chromium integration tests;
 - Ruff lint;
 - Pyright type checking;
-- OpsBench fixture validation, provider-free read-only evaluation, and journal replay;
+- OpsBench fixture validation, 30 versioned public cases repeated three times with seed 11, and replay of all 90 journals;
 - JavaScript syntax and captured workbench/security screenshots;
 - Python bytecode compilation.
 
@@ -82,6 +82,11 @@ unisolated browser controls, descriptor isolation, and parent-death tests.
 Round 9 adds per-commit runtime observations and real fault recovery measurements.
 Round 10 adds lease-bound capability migration, cross-connection read/revocation
 serialization, HTTP race tests and actual old-bearer denial. See [Round 10](ROUND10.md).
+Round 11 adds customer/support joins, versioned business acceptance, authenticated
+workbench-to-isolated-worker tests for both new goals, and a 30-case public
+evaluation repeated three times. The repeated evaluation uses its own fresh
+synthetic database and direct broker-controlled browser sessions; the separate
+secure runtime job continues to exercise mandatory kernel isolation.
 The gate checks correctness and bounded completion; it does not enforce a speed
 threshold on hosted runners. Default P95/P99 values are maxima of only 12 measured
 samples per concurrency level, not production tail-latency guarantees. See
@@ -110,8 +115,8 @@ reports even when execution fails:
 
 | Artifact | Contents |
 |---|---|
-| `browserops-round10-evidence` | JUnit, screenshots, `artifacts/isolation` kernel/browser facts and provider-free evaluation results |
-| `browserops-round10-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
+| `browserops-round11-evidence` | JUnit, screenshots, kernel/browser facts, suite/contract manifests and 90 provider-free evaluation records with journals |
+| `browserops-round11-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
 
 Private benchmark databases/control state are not exported. Inspect both jobs,
 their artifacts and CodeQL for the same latest commit; preflight records the

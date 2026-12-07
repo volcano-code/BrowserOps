@@ -32,8 +32,25 @@ class TicketLookupGoal(StrictModel):
     status: TicketStatus | None = "open"
 
 
+class CustomerSupportOverviewGoal(StrictModel):
+    kind: Literal["customer_support_overview"] = "customer_support_overview"
+    customer_id: CustomerId
+
+
+class CustomerFollowupCandidatesGoal(StrictModel):
+    kind: Literal["customer_followup_candidates"] = "customer_followup_candidates"
+    priority: Priority | None = None
+    inactive_days: int = Field(default=14, ge=0, le=365)
+    min_open_tickets: int = Field(default=1, ge=1, le=60)
+    high_priority_only: bool = False
+
+
 Goal = Annotated[
-    CustomerLookupGoal | CustomerSegmentGoal | TicketLookupGoal,
+    CustomerLookupGoal
+    | CustomerSegmentGoal
+    | TicketLookupGoal
+    | CustomerSupportOverviewGoal
+    | CustomerFollowupCandidatesGoal,
     Field(discriminator="kind"),
 ]
 

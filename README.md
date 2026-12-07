@@ -20,15 +20,15 @@ the read-only agent**.
 | Workspace | Authenticated FastAPI workbench, a separate SQLite database per workspace, 100 synthetic customers and 60 linked tickets |
 | Identity and access | Revocable sessions, CSRF and Origin checks, viewer/operator/approver/admin roles, current membership and live-attempt read authority |
 | Approved operations | Immutable reviewed payload, revocable authority versions, separate execution, durable local receipt, verification and recovery |
-| Agent | Single-agent observe/decide/act loop, strict decisions, bounded context and execution |
+| Agent | Single-agent observe/decide/act loop, five typed business goals, strict decisions, bounded context and execution |
 | Task workbench | Queued submission, automatic status refresh, cancellation, result details, lifecycle timeline |
 | Queue runtime | Local SQLite leases, fenced results, supervised attempt processes, bounded expired-attempt recovery |
 | Planning providers | Deterministic fixture provider; optional OpenAI-compatible Chat Completions adapter |
 | Tools | Customer lookup, customer filtering, ticket filtering, page observation, screenshots |
 | Browser controls | Mandatory rootless Chromium isolation for secure workers; independent host read broker, reviewed endpoint policy, redirect and WebSocket blocking |
-| Verification | Complete answer records grounded in observations; optional independent read-only database grading |
+| Verification | Complete answer records, dual-source join grounding, versioned acceptance contracts and optional independent read-only database grading |
 | Evidence | Per-run event journal, run summary, browser/isolation reports, blocked requests, requested screenshots |
-| Evaluation | Executable read-only OpsBench suite, failure tests, adapter tests, real Chromium and kernel isolation tests |
+| Evaluation | 30 public business cases, repeatable ordering, complete failure accounting, per-goal/task statistics and replayable contract-bound evidence |
 | Runtime measurements | Reproducible secure-worker batches, event-derived latency, verified-task throughput, real cancellation and supervisor-crash recovery |
 
 The fixture provider is a deterministic integration baseline, **not an LLM**. It
@@ -84,15 +84,24 @@ Save a task such as this as `task.json`:
 uv run python -m browserops_agent demo --task task.json --output artifacts/customer-lookup
 ```
 
-Supported goal kinds are `customer_lookup`, `customer_segment`, and `ticket_lookup`.
+Supported goal kinds are `customer_lookup`, `customer_segment`, `ticket_lookup`,
+`customer_support_overview`, and `customer_followup_candidates`.
 The typed goal defines acceptance criteria; free-form instructions do not grant
 additional tools. The model cannot provide URLs, selectors, JavaScript, shell
 commands, or write operations. Domain tools navigate to known JSON read endpoints
 inside the guarded browser. This release does not infer arbitrary business goals
 from prose or operate arbitrary website interfaces.
 
-See [Round 3](docs/ROUND3.md) for the complete task, provider, command, budget, and
-result contracts.
+The support overview returns one customer's full record and every linked open or
+closed ticket. Follow-up candidates combine customer priority and inactivity with
+a minimum count of unresolved tickets, optionally counting only high-priority
+tickets. Both require observed reads from the customer and support domains, even
+for empty answers. The workbench exposes both goals and shows customer and ticket
+results in their own tables; candidate selection does not create follow-ups.
+
+See [Round 3](docs/ROUND3.md) for provider and execution budgets, and
+[Round 11](docs/ROUND11.md) for business goals, versioned acceptance and repeated
+evaluation.
 
 ## Optional real model adapter
 
@@ -247,7 +256,7 @@ BROWSEROPS_REQUIRE_ISOLATION=1 uv run pytest -q
 uv run ruff check .
 uv run pyright
 uv run python evals/opsbench/validate_tasks.py
-uv run python -m browserops_agent eval --suite evals/opsbench/tasks.readonly.v1.json --output artifacts/opsbench --provider fixture
+uv run python -m browserops_agent eval --suite evals/opsbench/tasks.readonly.v2.json --repetitions 3 --order-seed 11 --output artifacts/opsbench --provider fixture
 ```
 
 GitHub is the source of truth. GitHub Actions runs tests, Chromium/kernel integration,
@@ -278,6 +287,8 @@ service/resource limits, operational controls and a deployment-specific threat r
 
 ## Project references
 
+- [Round 11 business joins and repeatable acceptance](docs/ROUND11.md)
+- [Round 10 lease-bound worker read capabilities](docs/ROUND10.md)
 - [Round 9 secure runtime benchmarks and real fault measurements](docs/ROUND9.md)
 - [Round 8 Chromium isolation and independent egress](docs/ROUND8.md)
 - [Round 7 immutable approvals and recoverable local operations](docs/ROUND7.md)

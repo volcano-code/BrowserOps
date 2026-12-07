@@ -35,6 +35,33 @@ def test_cli_defaults_to_no_external_provider() -> None:
     assert args.timeout_seconds == 90
 
 
+def test_evaluation_cli_defaults_to_versioned_public_suite_without_repetition_surprise() -> None:
+    args = parser().parse_args(["eval"])
+    assert args.provider == "fixture"
+    assert args.suite == Path("evals/opsbench/tasks.readonly.v2.json")
+    assert args.repetitions == 1
+    assert args.order_seed == 0
+
+
+@pytest.mark.parametrize("option", [
+    ["--repetitions", "0"], ["--repetitions", "11"], ["--order-seed", "-1"],
+    ["--order-seed", "4294967296"], ["--suite", "missing-suite.json"],
+])
+def test_invalid_eval_config_fails_before_provider_server_or_artifact_creation(
+    tmp_path, monkeypatch, option,
+) -> None:
+    import browserops_agent.__main__ as command
+
+    def never(*args, **kwargs):
+        pytest.fail("invalid evaluation configuration must not start external work")
+
+    monkeypatch.setattr(command, "_gateway", never)
+    monkeypatch.setattr(command, "DemoSandbox", never)
+    output = tmp_path / "never-created"
+    assert main(["eval", *option, "--output", str(output)]) == 2
+    assert not output.exists()
+
+
 def test_cli_missing_provider_config_makes_no_output(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("BROWSEROPS_MODEL_BASE_URL", raising=False)
     monkeypatch.delenv("BROWSEROPS_MODEL_NAME", raising=False)

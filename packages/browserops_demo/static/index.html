@@ -141,6 +141,8 @@
                   <option value="customer_segment">Customer segment</option>
                   <option value="customer_lookup">Customer lookup</option>
                   <option value="ticket_lookup">Support ticket lookup</option>
+                  <option value="customer_support_overview">Customer and support overview</option>
+                  <option value="customer_followup_candidates">Customers needing follow-up</option>
                 </select>
               </label>
               <div id="agent-segment-fields" class="agent-fields">
@@ -148,6 +150,11 @@
                   <select id="agent-priority"><option value="">Any priority</option><option value="high" selected>High</option><option value="medium">Medium</option><option value="low">Low</option></select>
                 </label>
                 <label>Inactive for at least (days) <input id="agent-inactive-days" type="number" min="0" max="365" value="14" /></label>
+              </div>
+              <div id="agent-followup-fields" class="agent-fields" hidden>
+                <label>Minimum unresolved tickets <input id="agent-min-open-tickets" type="number" min="1" max="60" value="1" required disabled /></label>
+                <label>Tickets to count <select id="agent-high-priority-only" disabled><option value="false">All unresolved tickets</option><option value="true">High-priority unresolved tickets only</option></select></label>
+                <p class="muted-copy">Find matching customers for review. This task returns records without creating follow-ups.</p>
               </div>
               <div id="agent-customer-fields" class="agent-fields" hidden>
                 <label>Customer ID <input id="agent-customer-id" value="CUST-0005" pattern="CUST-[0-9]{4}" required disabled /></label>

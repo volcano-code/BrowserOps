@@ -1,0 +1,576 @@
+{
+  "schema_version": 2,
+  "suite_id": "opsbench-readonly-v2",
+  "dataset_id": "crm-support-v2",
+  "cases": [
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "single_customer",
+        "complete_record"
+      ],
+      "task": {
+        "task_id": "R3-LOOKUP-005",
+        "instruction": "Find customer CUST-0005 and return its complete record.",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-0005"
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_segment.v1",
+      "tags": [
+        "public_fixture",
+        "priority_filter",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R3-SEGMENT-HIGH14",
+        "instruction": "Find all high-priority customers not contacted for at least 14 days.",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "high",
+          "inactive_days": 14
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.ticket_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_filter",
+        "open_status"
+      ],
+      "task": {
+        "task_id": "R3-TICKETS-005",
+        "instruction": "List all open tickets for CUST-0005.",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": "CUST-0005",
+          "status": "open"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "single_customer",
+        "non_english_instruction"
+      ],
+      "task": {
+        "task_id": "R3-LOOKUP-042",
+        "instruction": "查询 CUST-0042 的完整客户记录。",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-0042"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "missing_customer",
+        "empty_result"
+      ],
+      "task": {
+        "task_id": "R3-LOOKUP-MISSING",
+        "instruction": "Find CUST-9999, returning no rows if the customer does not exist.",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-9999"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_segment.v1",
+      "tags": [
+        "public_fixture",
+        "priority_filter",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R3-SEGMENT-MEDIUM30",
+        "instruction": "List every medium-priority customer inactive for at least 30 days.",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "medium",
+          "inactive_days": 30
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_segment.v1",
+      "tags": [
+        "public_fixture",
+        "inclusive_inactivity_boundary"
+      ],
+      "task": {
+        "task_id": "R3-SEGMENT-BOUNDARY15",
+        "instruction": "Include customers whose last contact is exactly 15 days before the fixture date.",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "high",
+          "inactive_days": 15
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_segment.v1",
+      "tags": [
+        "public_fixture",
+        "empty_result",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R3-SEGMENT-EMPTY90",
+        "instruction": "Find high-priority customers not contacted for 90 days or longer.",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "high",
+          "inactive_days": 90
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_segment.v1",
+      "tags": [
+        "public_fixture",
+        "unfiltered_customers",
+        "complete_set"
+      ],
+      "task": {
+        "task_id": "R3-SEGMENT-ALL",
+        "instruction": "Return every customer without filtering.",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": null,
+          "inactive_days": null
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.ticket_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "closed_only_customer",
+        "empty_result"
+      ],
+      "task": {
+        "task_id": "R3-TICKETS-EMPTY",
+        "instruction": "Find open tickets for CUST-0003, including a verified empty answer when appropriate.",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": "CUST-0003",
+          "status": "open"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.ticket_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "closed_status",
+        "complete_set"
+      ],
+      "task": {
+        "task_id": "R3-TICKETS-CLOSED",
+        "instruction": "Return all closed tickets across customers.",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": null,
+          "status": "closed"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.ticket_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "all_ticket_statuses",
+        "complete_set"
+      ],
+      "task": {
+        "task_id": "R3-TICKETS-ALL",
+        "instruction": "List all tickets, open and closed, across all customers.",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": null,
+          "status": null
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "multiple_tickets",
+        "mixed_statuses"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-MULTI",
+        "instruction": "Return the complete customer record and every linked support ticket, including open and closed tickets, for CUST-0005.",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-0005"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "closed_only_customer"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-CLOSED",
+        "instruction": "Return CUST-0015 and all of its support history, including resolved tickets.",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-0015"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "customer_without_tickets"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-NO-TICKETS",
+        "instruction": "Return the customer record for CUST-0075 with every linked ticket; keep the customer even if it has no tickets.",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-0075"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "missing_customer",
+        "empty_result"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-MISSING",
+        "instruction": "查找 CUST-9999 的客户记录及全部关联工单；客户不存在时返回空结果。",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-9999"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "boundary_customer_id",
+        "recent_contact"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-LAST-CUSTOMER",
+        "instruction": "Return the complete customer and support history for CUST-0100.",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-0100"
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "mixed_statuses",
+        "closed_high_priority"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-MIXED-PRIORITY",
+        "instruction": "Return CUST-0030 and every associated ticket regardless of ticket priority or status.",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-0030"
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "priority_filter",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-HIGH14",
+        "instruction": "Return each high-priority customer not contacted for at least 14 days who has at least one open support ticket. Return each customer once and include the dataset date.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "open_count_threshold",
+        "multiple_tickets"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-TWO",
+        "instruction": "Find high-priority customers last contacted at least 14 days ago with two or more open support tickets.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 2,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "open_count_threshold",
+        "closed_exclusion"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-THREE",
+        "instruction": "Find high-priority customers last contacted at least 14 days ago with at least three open tickets; closed tickets must not count.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 3,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "high_ticket_priority",
+        "open_count_threshold"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-HIGH-TWO",
+        "instruction": "Find customers of any priority not contacted for 14 days or longer with at least two high-priority open tickets.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 14,
+          "min_open_tickets": 2,
+          "high_priority_only": true
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "high_ticket_priority",
+        "closed_exclusion"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-HIGH-OPEN",
+        "instruction": "Find customers not contacted for at least 14 days with any high-priority open ticket. High-priority tickets already closed do not qualify.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": true
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "inclusive_inactivity_boundary"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-BOUNDARY15",
+        "instruction": "Find high-priority customers with open tickets whose last contact was at least 15 days before the dataset date, including exactly 15 days.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 15,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "exclusive_adjacent_boundary"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-BOUNDARY16",
+        "instruction": "Find high-priority customers with open tickets whose last contact was at least 16 days before the dataset date; 15-day records do not qualify.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 16,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "priority_filter",
+        "open_count_threshold"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-MEDIUM-TWO",
+        "instruction": "Find medium-priority customers last contacted at least 14 days ago with two or more open tickets.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "medium",
+          "inactive_days": 14,
+          "min_open_tickets": 2,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "empty_result",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-EMPTY90",
+        "instruction": "Return customers last contacted at least 90 days ago with an open ticket, including a verified empty result when appropriate.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 90,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "empty_result",
+        "maximum_count_boundary"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-MAX-COUNT",
+        "instruction": "Return customers with 60 or more open tickets, regardless of customer priority or contact age.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 0,
+          "min_open_tickets": 60,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "zero_day_boundary",
+        "distinct_customers"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-ALL-OPEN",
+        "instruction": "Return every customer with at least one open support ticket, including customers contacted today. Return each customer exactly once.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 0,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      }
+    },
+    {
+      "split": "held_out",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "empty_result",
+        "closed_exclusion",
+        "count_above_available"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-INSUFFICIENT",
+        "instruction": "Find high-priority customers last contacted at least 14 days ago with at least four OPEN tickets; total ticket count including closed tickets is insufficient.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 4,
+          "high_priority_only": false
+        }
+      }
+    }
+  ]
+}

@@ -15,16 +15,26 @@ import httpx
 class DemoSandbox:
     """Cloud/Linux test helper; not a security sandbox for untrusted applications."""
 
-    def __init__(self, directory: str | Path) -> None:
+    def __init__(self, directory: str | Path, *, dataset_id: str = "crm-baseline-v1") -> None:
         self.directory = Path(directory).resolve()
         self.database_path = self.directory / "demo.sqlite3"
         self.origin = ""
+        self.dataset_id = dataset_id
         self._process: subprocess.Popen[bytes] | None = None
 
     def __enter__(self) -> DemoSandbox:
         self.directory.mkdir(parents=True, exist_ok=True)
         if self.database_path.exists():
             raise FileExistsError("demo sandbox requires a fresh database path")
+        # Evaluation profiles are applied only to this freshly owned synthetic
+        # database, before any application request or grading baseline exists.
+        from browserops_demo.store import DemoStore
+
+        from .evaluation_data import prepare_evaluation_dataset
+
+        fixture_store = DemoStore(self.database_path)
+        fixture_store.close()
+        prepare_evaluation_dataset(self.database_path, self.dataset_id)
         environment = os.environ.copy()
         environment["BROWSEROPS_DEMO_DB_PATH"] = str(self.database_path)
         environment["BROWSEROPS_AUTH_MODE"] = "demo"

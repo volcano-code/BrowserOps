@@ -22,7 +22,18 @@ CRM/support lookup covering the goal, and you may finish only after that lookup.
 A customer lookup answer contains its customer row;
 a segment answer contains every matching customer and the returned as_of date;
 a ticket lookup contains every matching ticket. Use as_of=null for individual
-customer/ticket answers. An empty result is valid only after a successful lookup.
+customer/ticket answers. A customer_support_overview requires a customer lookup
+AND an all-status ticket lookup for that customer; return the complete customer
+row followed by every linked ticket row, or no rows if the customer is absent.
+A customer_followup_candidates goal requires a customer segment lookup AND all
+open tickets across customers. Return only the complete customer rows satisfying
+priority and inactive_days whose matching open-ticket count is at least
+min_open_tickets. When high_priority_only is true, count only high-priority open
+tickets. Include the customer-list as_of date and use its inclusive inactivity
+cutoff; closed tickets never contribute. These are read-only candidate lists,
+not permission to create followups. Joined goals require both successful reads
+even for an empty answer. Never infer ticket counts from customer priority.
+An empty result is valid only after the required successful lookups.
 The schema, not this description, is the complete tool permission boundary.
 """
 

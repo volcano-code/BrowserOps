@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "contracts": [
+    {
+      "contract": {
+        "schema_version": 1,
+        "comparison": "complete_exact_rows_order_independent_no_duplicates",
+        "business_state": "customers_tickets_approvals_followups_unchanged",
+        "clock": "dataset_as_of_not_wall_clock",
+        "permissions": "existing_read_only_crm_and_support_tools",
+        "empty_answer": "requires_successful_covering_reads_and_empty_expected_result",
+        "contract_id": "browserops.customer_lookup.v1",
+        "goal_kind": "customer_lookup",
+        "row_types": [
+          "CustomerRow"
+        ],
+        "selection": [
+          "customer.id == goal.customer_id"
+        ],
+        "date_policy": "null_or_dataset_as_of",
+        "required_reads": [
+          "customer_lookup_or_unfiltered_customer_list"
+        ]
+      },
+      "sha256": "d0f7031f283cc39d38b852ed015ac51d4f362da0e979e27ce3f8892ebc32ae3b"
+    },
+    {
+      "contract": {
+        "schema_version": 1,
+        "comparison": "complete_exact_rows_order_independent_no_duplicates",
+        "business_state": "customers_tickets_approvals_followups_unchanged",
+        "clock": "dataset_as_of_not_wall_clock",
+        "permissions": "existing_read_only_crm_and_support_tools",
+        "empty_answer": "requires_successful_covering_reads_and_empty_expected_result",
+        "contract_id": "browserops.customer_segment.v1",
+        "goal_kind": "customer_segment",
+        "row_types": [
+          "CustomerRow"
+        ],
+        "selection": [
+          "priority_matches_when_supplied",
+          "last_contact <= dataset_as_of - inactive_days_when_supplied"
+        ],
+        "date_policy": "dataset_as_of_required",
+        "required_reads": [
+          "customer_list_covering_priority_and_inactivity_scope"
+        ]
+      },
+      "sha256": "3d22693ec700bc4db05da489481941bfcae0c6e99a1b4b4c3db84e12ad45bb05"
+    },
+    {
+      "contract": {
+        "schema_version": 1,
+        "comparison": "complete_exact_rows_order_independent_no_duplicates",
+        "business_state": "customers_tickets_approvals_followups_unchanged",
+        "clock": "dataset_as_of_not_wall_clock",
+        "permissions": "existing_read_only_crm_and_support_tools",
+        "empty_answer": "requires_successful_covering_reads_and_empty_expected_result",
+        "contract_id": "browserops.ticket_lookup.v1",
+        "goal_kind": "ticket_lookup",
+        "row_types": [
+          "TicketRow"
+        ],
+        "selection": [
+          "customer_id_matches_when_supplied",
+          "status_matches_when_supplied"
+        ],
+        "date_policy": "null_or_dataset_as_of",
+        "required_reads": [
+          "ticket_list_covering_customer_and_status_scope"
+        ]
+      },
+      "sha256": "50e43d15aba955122528979922229c9a4f5def7a5d35b0139c1bf88dcc2a5acd"
+    },
+    {
+      "contract": {
+        "schema_version": 1,
+        "comparison": "complete_exact_rows_order_independent_no_duplicates",
+        "business_state": "customers_tickets_approvals_followups_unchanged",
+        "clock": "dataset_as_of_not_wall_clock",
+        "permissions": "existing_read_only_crm_and_support_tools",
+        "empty_answer": "requires_successful_covering_reads_and_empty_expected_result",
+        "contract_id": "browserops.customer_support_overview.v1",
+        "goal_kind": "customer_support_overview",
+        "row_types": [
+          "CustomerRow",
+          "TicketRow"
+        ],
+        "selection": [
+          "customer.id == goal.customer_id",
+          "all_open_and_closed_tickets_linked_to_the_existing_customer",
+          "missing_customer_produces_empty_answer"
+        ],
+        "date_policy": "null_required",
+        "required_reads": [
+          "customer_lookup_or_unfiltered_customer_list",
+          "all_status_ticket_list_covering_customer_id_even_when_customer_absent"
+        ],
+        "grounding": "exact_join_from_both_observation_domains"
+      },
+      "sha256": "4455af419ff846259803ebe41a485c99442a2fc45653bd0bcf2bfcec73a66969"
+    },
+    {
+      "contract": {
+        "schema_version": 1,
+        "comparison": "complete_exact_rows_order_independent_no_duplicates",
+        "business_state": "customers_tickets_approvals_followups_unchanged",
+        "clock": "dataset_as_of_not_wall_clock",
+        "permissions": "existing_read_only_crm_and_support_tools",
+        "empty_answer": "requires_successful_covering_reads_and_empty_expected_result",
+        "contract_id": "browserops.customer_followup_candidates.v1",
+        "goal_kind": "customer_followup_candidates",
+        "row_types": [
+          "CustomerRow"
+        ],
+        "selection": [
+          "priority_matches_when_supplied",
+          "last_contact <= dataset_as_of - inactive_days_inclusive",
+          "count_linked_open_tickets >= min_open_tickets",
+          "only_high_priority_open_tickets_count_when_high_priority_only",
+          "one_complete_customer_row_per_matching_customer"
+        ],
+        "date_policy": "dataset_as_of_required",
+        "required_reads": [
+          "customer_list_covering_priority_and_inactivity_scope",
+          "all_customer_ticket_list_covering_open_status_even_when_candidates_empty"
+        ],
+        "grounding": "exact_join_from_both_observation_domains"
+      },
+      "sha256": "8ea948d64423d5a3887c76075b5fef33ec48e088cf435fe7084af42bfc60ae63"
+    }
+  ]
+}

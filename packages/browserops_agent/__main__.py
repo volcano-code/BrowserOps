@@ -13,7 +13,7 @@ from browserops_browser import ControlledBrowserSession
 
 from .contracts import AgentTask, CustomerSegmentGoal, RunLimits
 from .demo import DemoSandbox
-from .evaluation import evaluate, load_suite
+from .evaluation import evaluate, load_suite, validate_evaluation_config
 from .fixture import FixtureGateway
 from .gateway import GatewayConfig, GatewayError, ModelGateway, OpenAICompatibleGateway
 from .grader import DemoReadOnlyGrader
@@ -68,7 +68,15 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--task", required=name == "run")
         else:
             command.add_argument(
-                "--suite", type=Path, default=Path("evals/opsbench/tasks.readonly.v1.json")
+                "--suite", type=Path, default=Path("evals/opsbench/tasks.readonly.v2.json")
+            )
+            command.add_argument(
+                "--repetitions", type=int, default=1,
+                help="Repeat each public regression task 1–10 times (each run can call a model)",
+            )
+            command.add_argument(
+                "--order-seed", type=int, default=0,
+                help="Reproducible per-repeat case ordering seed, 0 through 2^32-1",
             )
         if name == "run":
             command.add_argument("--origin", required=True)
@@ -136,6 +144,12 @@ def main(argv: list[str] | None = None) -> int:
             }, indent=2))
             return 0
         limits = RunLimits(max_steps=args.max_steps, timeout_seconds=args.timeout_seconds)
+        suite = load_suite(args.suite) if args.command == "eval" else None
+        if suite is not None:
+            validate_evaluation_config(
+                suite, repetitions=args.repetitions, order_seed=args.order_seed,
+                provider=args.provider,
+            )
         gateway = _gateway(args.provider)
         output = args.output or Path("artifacts") / f"{args.command}-{uuid.uuid4().hex[:12]}"
         output.mkdir(parents=True, exist_ok=False)
@@ -143,18 +157,23 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_run_one(
                 _task(args.task), args.origin, output, gateway, args.database, limits
             ))
-        with DemoSandbox(output / "demo-server") as sandbox:
+        with DemoSandbox(
+            output / "demo-server",
+            dataset_id=suite.dataset_id if suite is not None else "crm-baseline-v1",
+        ) as sandbox:
             if args.command == "demo":
                 return asyncio.run(_run_one(
                     _task(args.task), sandbox.origin, output, gateway, sandbox.database_path, limits
                 ))
+            assert suite is not None
             report = asyncio.run(evaluate(
-                load_suite(args.suite), gateway, provider=args.provider, origin=sandbox.origin,
+                suite, gateway, provider=args.provider, origin=sandbox.origin,
                 database_path=sandbox.database_path, output=output, limits=limits,
+                repetitions=args.repetitions, order_seed=args.order_seed,
             ))
             summary = {key: value for key, value in report.items() if key != "runs"}
             print(json.dumps(summary, indent=2))
-            return 0 if report["verified"] == report["total"] else 1
+            return 0 if report["status"] == "passed" else 1
     except GatewayError as exc:
         print(f"Model gateway configuration/request failed: {exc.code}", file=sys.stderr)
         return 2

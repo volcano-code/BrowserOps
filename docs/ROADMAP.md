@@ -107,7 +107,8 @@ boundary; Python/Node and the independent grader remain trusted host processes.
 
 ## Phase 8 — broader evaluation and release
 
-- [ ] Expand high-quality business tasks and version their acceptance contracts.
+- [x] Expand public business tasks to five goal families, including customer/support joins, and version their acceptance contracts (Round 11).
+- [x] Repeat public regression tasks with a bound dataset, reproducible ordering, failure-inclusive statistics and per-task consistency checks (Round 11).
 - [ ] Preserve a truly unseen suite for live-model comparison; public fixture splits
       alone are not evidence of model generalization.
 - [ ] Compare the controlled agent with pinned Browser Use and deterministic baselines.

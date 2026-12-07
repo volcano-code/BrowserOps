@@ -569,10 +569,16 @@ const eventLabel = (kind) => ({
 
 function renderAgentDetail(run, events) {
   const rows = run.result?.answer?.rows;
-  const columns = Array.isArray(rows) && rows.length ? Object.keys(rows[0]) : [];
-  const resultTable = columns.length ? `
+  const groups = Array.isArray(rows) ? [
+    ["Customers", rows.filter((row) => !Object.hasOwn(row, "customer_id"))],
+    ["Support tickets", rows.filter((row) => Object.hasOwn(row, "customer_id"))]
+  ].filter(([, items]) => items.length) : [];
+  const resultTable = groups.length ? groups.map(([label, items]) => {
+    const columns = Object.keys(items[0]);
+    return `<h4>${escapeHtml(label)}</h4>
     <div class="table-wrap"><table class="agent-result-table"><thead><tr>${columns.map((key) => `<th>${escapeHtml(key.replaceAll("_", " "))}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map((row) => `<tr>${columns.map((key) => `<td>${escapeHtml(row[key])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+      <tbody>${items.map((row) => `<tr>${columns.map((key) => `<td>${escapeHtml(row[key])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }).join("")
     : `<p class="empty">${Array.isArray(rows) ? "The query returned no matching records." : run.status === "cancelled" ? "No completed result: this task was cancelled." : run.status === "failed" ? "No completed result is available." : "Results will appear when the task completes."}</p>`;
   const html = `
     <div class="agent-detail-summary">
@@ -588,7 +594,8 @@ function renderAgentDetail(run, events) {
     </dl>
     ${run.error_code ? `<p class="agent-error">${escapeHtml(run.error_code)}</p>` : ""}
     ${run.result?.grade ? `<p class="agent-grade">Independent verification: <strong>${run.result.grade.passed ? "Passed" : "Failed"}</strong>${run.result.grade.codes?.length ? ` · ${escapeHtml(run.result.grade.codes.join(", "))}` : ""}</p>` : ""}
-    <h3 class="agent-detail-heading">Query results</h3>${resultTable}
+    <h3 class="agent-detail-heading">Query results</h3>
+    ${run.result?.answer?.as_of ? `<p class="muted-copy">Dataset date: ${escapeHtml(run.result.answer.as_of)}</p>` : ""}${resultTable}
     <h3 class="agent-detail-heading">Activity</h3>
     <ol class="agent-timeline">${events.map((event) => `<li><div><strong>${escapeHtml(eventLabel(event.kind))}</strong><span>${event.attempt_count ? `Attempt ${escapeHtml(event.attempt_count)} · ` : ""}${escapeHtml(runTimeLabel(event.created_at))}</span>${event.code ? `<small>${escapeHtml(event.code)}</small>` : ""}</div></li>`).join("") || '<li>No recorded activity.</li>'}</ol>`;
   const content = $("#agent-detail-content");
@@ -649,11 +656,18 @@ async function cancelAgentTask(runId) {
 
 function updateAgentGoalFields(resetInstruction = true) {
   const kind = $("#agent-task-kind").value;
-  for (const [id, targetKind] of [["agent-segment-fields", "customer_segment"], ["agent-customer-fields", "customer_lookup"], ["agent-ticket-fields", "ticket_lookup"]]) {
+  const fieldGroups = [
+    ["agent-segment-fields", ["customer_segment", "customer_followup_candidates"]],
+    ["agent-customer-fields", ["customer_lookup", "customer_support_overview"]],
+    ["agent-ticket-fields", ["ticket_lookup"]],
+    ["agent-followup-fields", ["customer_followup_candidates"]]
+  ];
+  for (const [id, targetKinds] of fieldGroups) {
     const group = $(`#${id}`);
-    group.hidden = kind !== targetKind;
+    group.hidden = !targetKinds.includes(kind);
     group.querySelectorAll("input, select").forEach((input) => { input.disabled = group.hidden || !can("agent.submit"); });
   }
+  $("#agent-inactive-days").required = kind === "customer_followup_candidates";
   updateAgentInstruction(resetInstruction);
 }
 
@@ -664,6 +678,14 @@ function updateAgentInstruction(force = false) {
     const priority = $("#agent-priority").value;
     const days = $("#agent-inactive-days").value;
     instruction = `Find every ${priority ? `${priority}-priority ` : ""}customer${days !== "" ? ` who has not been contacted for at least ${days} days` : ""}. Return complete customer records and the dataset date.`;
+  } else if (kind === "customer_followup_candidates") {
+    const priority = $("#agent-priority").value;
+    const days = $("#agent-inactive-days").value;
+    const minimum = $("#agent-min-open-tickets").value;
+    const highOnly = $("#agent-high-priority-only").value === "true";
+    instruction = `Find every ${priority ? `${priority}-priority ` : ""}customer last contacted at least ${days} days ago with at least ${minimum} ${highOnly ? "high-priority " : ""}unresolved support tickets. Return complete customer records and the dataset date.`;
+  } else if (kind === "customer_support_overview") {
+    instruction = `Find customer ${$("#agent-customer-id").value.trim()} and all of their open and closed support tickets. Return complete customer and ticket records.`;
   } else if (kind === "customer_lookup") {
     instruction = `Find customer ${$("#agent-customer-id").value.trim()} and return its complete customer record.`;
   } else {
@@ -685,7 +707,14 @@ async function submitAgentTask(event) {
   if (kind === "customer_segment") {
     const days = $("#agent-inactive-days").value;
     goal = { kind, priority: $("#agent-priority").value || null, inactive_days: days === "" ? null : Number(days) };
-  } else if (kind === "customer_lookup") {
+  } else if (kind === "customer_followup_candidates") {
+    goal = {
+      kind, priority: $("#agent-priority").value || null,
+      inactive_days: Number($("#agent-inactive-days").value),
+      min_open_tickets: Number($("#agent-min-open-tickets").value),
+      high_priority_only: $("#agent-high-priority-only").value === "true"
+    };
+  } else if (["customer_lookup", "customer_support_overview"].includes(kind)) {
     goal = { kind, customer_id: $("#agent-customer-id").value.trim() };
   } else {
     goal = { kind, customer_id: $("#agent-ticket-customer-id").value.trim() || null, status: $("#agent-ticket-status").value || null };

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
 import sqlite3
@@ -16,6 +17,8 @@ import pytest
 import uvicorn
 from playwright.async_api import Page, Route, async_playwright, expect
 
+from browserops_agent.grader import DemoReadOnlyGrader
+from browserops_agent.trace import verify_journal
 from browserops_agent.worker import process_one_run
 from browserops_demo.app import create_app
 from browserops_demo.identity import IdentityStore
@@ -415,3 +418,115 @@ async def test_admin_changes_member_role_and_keeps_last_administrator(
             assert errors == []
         finally:
             await browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["customer_support_overview", "customer_followup_candidates"])
+async def test_joined_business_task_through_secure_workbench_and_isolated_worker(
+    secure_workbench: SecureWorkbench, kind: str,
+) -> None:
+    workbench = secure_workbench
+    alpha = workbench.registry.get("alpha")
+    beta = workbench.registry.get("beta")
+    with sqlite3.connect(alpha.database_path) as connection:
+        connection.executemany(
+            "INSERT INTO tickets (id, customer_id, title, priority, status, created_at) "
+            "VALUES (?, 'CUST-0005', ?, 'high', 'open', '2026-11-30')",
+            [("TKT-0101", "Escalation one"), ("TKT-0102", "Escalation two")],
+        )
+    before = DemoReadOnlyGrader(alpha.database_path).capture()
+    beta_before = DemoReadOnlyGrader(beta.database_path).capture()
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            executable_path=os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE") or None
+        )
+        page = await browser.new_page(viewport={"width": 1440, "height": 1100})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            await login(page, workbench)
+            await page.locator('[data-view="agent-runs"]').click()
+            await page.locator("#agent-task-id").fill(f"SECURE-{kind.upper()}")
+            await page.locator("#agent-task-kind").select_option(kind)
+            await expect(page.locator("#agent-ticket-customer-id")).to_be_disabled()
+            if kind == "customer_followup_candidates":
+                await expect(page.locator("#agent-customer-id")).to_be_disabled()
+                await page.locator("#agent-priority").select_option("high")
+                await page.locator("#agent-inactive-days").fill("15")
+                await page.locator("#agent-min-open-tickets").fill("2")
+                await page.locator("#agent-high-priority-only").select_option("true")
+                assert "at least 2 high-priority unresolved support tickets" in (
+                    await page.locator("#agent-instruction").input_value()
+                )
+            else:
+                await expect(page.locator("#agent-inactive-days")).to_be_disabled()
+                await expect(page.locator("#agent-min-open-tickets")).to_be_disabled()
+                await page.locator("#agent-customer-id").fill("CUST-0005")
+            async with page.expect_response(
+                lambda response: response.url.endswith("/api/agent/runs")
+                and response.request.method == "POST"
+            ) as submission:
+                await page.locator("#agent-submit").click()
+            response = await submission.value
+            assert response.status == 202
+            run = (await response.json())["run"]
+            assert run["task"]["goal"]["kind"] == kind
+            if kind == "customer_followup_candidates":
+                assert run["task"]["goal"] == {
+                    "kind": kind, "priority": "high", "inactive_days": 15,
+                    "min_open_tickets": 2, "high_priority_only": True,
+                }
+            result = await asyncio.to_thread(
+                process_one_run, run_id=run["id"], workspace_id="alpha",
+                registry=workbench.registry, identity=workbench.identity,
+            )
+            assert result is not None and result["status"] == "verified", result
+            saved = alpha.store.get_agent_run(run["id"])
+            assert saved is not None
+            outcome = json.loads(saved["result_json"])
+            rows = outcome["answer"]["rows"]
+            expected = {"CUST-0005"}
+            if kind == "customer_support_overview":
+                expected.update({"TKT-0005", "TKT-0101", "TKT-0102"})
+                assert outcome["answer"]["as_of"] is None
+            else:
+                assert outcome["answer"]["as_of"] == "2026-11-30"
+            assert {row["id"] for row in rows} == expected
+            assert outcome["grade"]["acceptance_contract"] == f"browserops.{kind}.v1"
+            assert outcome["model_calls"] == 4
+            assert outcome["tools_executed"] == 3
+            directory = Path(saved["artifact_dir"])
+            isolation = json.loads((directory / "isolation-report.json").read_text())
+            assert isolation["enforced"] is True
+            assert isolation["status"] == "launched"
+            events = verify_journal(directory / "events.jsonl")
+            reads = [
+                event["payload"]["action"]["name"] for event in events
+                if event["event"] == "observation"
+                and event["payload"]["action"]["name"].startswith(("crm.", "support."))
+            ]
+            assert len(reads) == 2 and reads[1] == "support.find_tickets"
+            card = page.locator(f'[data-run-id="{run["id"]}"]')
+            await expect(card.locator("[data-run-status]")).to_have_text("Verified", timeout=15000)
+            await card.locator("[data-run-detail]").click()
+            await expect(page.locator(".agent-result-table tbody tr")).to_have_count(len(expected))
+            await expect(page.locator(".agent-result-table").first).to_contain_text("Alpha | ")
+            if kind == "customer_support_overview":
+                await expect(page.locator(".agent-result-table")).to_have_count(2)
+                await expect(page.locator(".agent-result-table").nth(1)).to_contain_text(
+                    "Escalation two"
+                )
+            else:
+                await expect(page.locator("#agent-detail")).to_contain_text(
+                    "Dataset date: 2026-11-30"
+                )
+            await page.set_viewport_size({"width": 390, "height": 844})
+            assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            await page.screenshot(path=screenshot_path(kind), full_page=True)
+            assert errors == []
+        finally:
+            await browser.close()
+    assert DemoReadOnlyGrader(alpha.database_path).capture().sha256 == before.sha256
+    assert DemoReadOnlyGrader(beta.database_path).capture().sha256 == beta_before.sha256
+    assert beta.store.list_agent_runs() == []

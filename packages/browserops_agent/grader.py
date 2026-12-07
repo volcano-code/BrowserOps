@@ -19,6 +19,7 @@ from typing import Any
 
 from browserops_demo.data import DATASET_AS_OF
 
+from .acceptance import acceptance_contract_id
 from .contracts import Goal
 
 _BUSINESS_TABLES = ("customers", "tickets", "approvals", "followups")
@@ -65,6 +66,7 @@ class GradeResult:
     unexpected_count: int
     before_sha256: str
     after_sha256: str
+    acceptance_contract: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -140,7 +142,10 @@ class DemoReadOnlyGrader:
             codes.append("duplicate_rows")
         expected_as_of = self.as_of.isoformat()
         if (
-            goal.kind == "customer_segment" and answer_as_of != expected_as_of
+            goal.kind in {"customer_segment", "customer_followup_candidates"}
+            and answer_as_of != expected_as_of
+        ) or (
+            goal.kind == "customer_support_overview" and answer_as_of is not None
         ) or answer_as_of not in {None, expected_as_of}:
             codes.append("as_of_mismatch")
 
@@ -156,6 +161,7 @@ class DemoReadOnlyGrader:
             unexpected_count=unexpected_count,
             before_sha256=before.sha256,
             after_sha256=after.sha256,
+            acceptance_contract=acceptance_contract_id(goal),
         )
 
     @staticmethod
@@ -180,5 +186,30 @@ class DemoReadOnlyGrader:
                 for row in before.rows("tickets")
                 if (goal.customer_id is None or row["customer_id"] == goal.customer_id)
                 and (goal.status is None or row["status"] == goal.status)
+            ]
+        if goal.kind == "customer_support_overview":
+            customers = [
+                row for row in before.rows("customers") if row["id"] == goal.customer_id
+            ]
+            if not customers:
+                return []
+            return customers + [
+                row for row in before.rows("tickets") if row["customer_id"] == goal.customer_id
+            ]
+        if goal.kind == "customer_followup_candidates":
+            cutoff = before.as_of - timedelta(days=goal.inactive_days)
+            tickets_by_customer: dict[str, int] = {}
+            for ticket in before.rows("tickets"):
+                if ticket["status"] != "open":
+                    continue
+                if goal.high_priority_only and ticket["priority"] != "high":
+                    continue
+                customer_id = ticket["customer_id"]
+                tickets_by_customer[customer_id] = tickets_by_customer.get(customer_id, 0) + 1
+            return [
+                customer for customer in before.rows("customers")
+                if (goal.priority is None or customer["priority"] == goal.priority)
+                and date.fromisoformat(customer["last_contact"]) <= cutoff
+                and tickets_by_customer.get(customer["id"], 0) >= goal.min_open_tickets
             ]
         raise ValueError("unsupported read-only goal")

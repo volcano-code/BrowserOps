@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .acceptance import acceptance_contract_id, acceptance_contract_sha256
 from .completion import completion_error
 from .context import ContextLimitExceeded, build_request
 from .contracts import AgentAnswer, AgentDecision, AgentTask, Finish, RunLimits, ToolAction
@@ -77,6 +78,8 @@ class ReadOnlyAgent:
         started = time.monotonic()
         journal.append("run_started", {
             "task": task.model_dump(mode="json"),
+            "acceptance_contract": acceptance_contract_id(task.goal),
+            "acceptance_contract_sha256": acceptance_contract_sha256(task.goal),
             "limits": self.limits.model_dump(mode="json"),
             "verification_enabled": grader is not None,
         })

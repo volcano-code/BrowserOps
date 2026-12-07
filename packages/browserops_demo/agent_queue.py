@@ -195,7 +195,10 @@ class AgentQueueStore:
             raise ValueError("task_id must match the submitted task")
         # Persist only the explicitly supported read-only task contract. Any future
         # write-task type needs a separate recovery policy, never an automatic opt-in.
-        if task.goal.kind not in {"customer_lookup", "customer_segment", "ticket_lookup"}:
+        if task.goal.kind not in {
+            "customer_lookup", "customer_segment", "ticket_lookup",
+            "customer_support_overview", "customer_followup_candidates",
+        }:
             raise ValueError("task is not eligible for read-only queue execution")
         return task.model_dump_json()
 

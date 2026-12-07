@@ -57,11 +57,14 @@ jobs:
         run: node --check packages/browserops_demo/static/app.js
       - name: Validate existing OpsBench workflow fixtures
         run: uv run --no-sync python evals/opsbench/validate_tasks.py
-      - name: Run independent read-only OpsBench evaluation
-        run: uv run --no-sync python -m browserops_agent eval --provider fixture --output artifacts/opsbench
+      - name: Run versioned business OpsBench across three repetitions
+        run: >-
+          uv run --no-sync python -m browserops_agent eval --provider fixture
+          --suite evals/opsbench/tasks.readonly.v2.json --repetitions 3 --order-seed 11
+          --output artifacts/opsbench
       - name: Replay and check every evaluation journal
         run: |
-          for journal in artifacts/opsbench/*/events.jsonl; do
+          for journal in artifacts/opsbench/repeat-*/*/events.jsonl; do
             uv run --no-sync python -m browserops_agent replay "$journal"
           done
       - name: Compile Python packages
@@ -70,7 +73,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round10-evidence
+          name: browserops-round11-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
@@ -78,7 +81,7 @@ jobs:
             artifacts/operations-*.png
             artifacts/isolation/**
             artifacts/opsbench/**
-            !artifacts/opsbench/**/*.sqlite3*
+            !artifacts/opsbench/demo-server/**
           if-no-files-found: warn
           retention-days: 7
 
@@ -125,7 +128,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round10-runtime
+          name: browserops-round11-runtime
           path: |
             artifacts/runtime-benchmark/report.json
             artifacts/runtime-benchmark/report.md

@@ -15,6 +15,13 @@ dependencies = [
     "httpx>=0.28,<1",
 ]
 
+[project.scripts]
+browserops-api = "browserops_demo.__main__:main"
+browserops-agent = "browserops_agent.__main__:main"
+browserops-admin = "browserops_demo.auth_cli:main"
+browserops-evidence = "browserops_demo.evidence_cli:main"
+browserops-isolation = "browserops_browser.preflight:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8.3,<10",
@@ -29,6 +36,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["packages/browserops_core", "packages/browserops_demo", "packages/browserops_browser", "packages/browserops_agent"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"evals/opsbench/tasks.readonly.v2.json" = "browserops_agent/data/tasks.readonly.v2.json"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

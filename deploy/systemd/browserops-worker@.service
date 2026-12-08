@@ -1,0 +1,44 @@
+[Unit]
+Description=BrowserOps isolated worker for workspace %i
+After=network-online.target browserops-api.service
+Wants=network-online.target browserops-api.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=browserops
+Group=browserops
+WorkingDirectory=/var/lib/browserops
+EnvironmentFile=/etc/browserops/browserops.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/opt/browserops/venv/bin/browserops-isolation --output /var/lib/browserops/preflight-%i.json
+ExecStart=/opt/browserops/venv/bin/browserops-agent worker --workspace %i --loop --worker-id systemd-%i
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillMode=mixed
+UMask=0077
+StateDirectory=browserops
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# Chromium/Node require executable memory; bubblewrap requires user, mount,
+# PID, network, IPC and UTS namespaces. Do not prohibit either here.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=browserops-worker-%i
+
+[Install]
+WantedBy=multi-user.target

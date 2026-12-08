@@ -39,6 +39,17 @@ def _task(path: str | None) -> AgentTask:
     )
 
 
+def _default_suite() -> Path:
+    """Locate the public suite in the installed wheel or its source checkout."""
+    package = Path(__file__).resolve().parent
+    installed = package / "data" / "tasks.readonly.v2.json"
+    if installed.is_file():
+        return installed
+    # Editable development keeps the canonical suite in the repository. This
+    # path is anchored to this module, never to the caller's working directory.
+    return package.parents[1] / "evals" / "opsbench" / "tasks.readonly.v2.json"
+
+
 async def _run_one(
     task: AgentTask, origin: str, output: Path, gateway: ModelGateway,
     database: str | Path | None, limits: RunLimits,
@@ -68,7 +79,7 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--task", required=name == "run")
         else:
             command.add_argument(
-                "--suite", type=Path, default=Path("evals/opsbench/tasks.readonly.v2.json")
+                "--suite", type=Path, default=_default_suite()
             )
             command.add_argument(
                 "--repetitions", type=int, default=1,

@@ -36,10 +36,11 @@ Codespaces availability, machine types, and included usage depend on the user's 
 ## GitHub Actions
 
 The Cloud CI workflow runs on pushes, pull requests, and manual dispatch. It
-schedules two independent jobs in parallel, each on a separate fresh Ubuntu 24.04
-runner. Both install locked Python dependencies, Chromium and the distribution's
-bubblewrap/AppArmor profile without disabling global host restrictions. Both
-require the real rootless kernel preflight with `BROWSEROPS_REQUIRE_ISOLATION=1`;
+schedules three independent jobs in parallel, each on a separate fresh Ubuntu 24.04
+runner. All install locked Python dependencies, Chromium and the distribution's
+bubblewrap/AppArmor profile without disabling global host restrictions. All
+require the real rootless kernel preflight (the first two use `BROWSEROPS_REQUIRE_ISOLATION=1`,
+and the release service fails its ExecStartPre if isolation is unavailable);
 unavailable support fails the job.
 
 The existing Playwright Chromium installation supplies both regular Chromium and
@@ -72,6 +73,15 @@ Round 10 additionally probes the real worker bearer through HTTP before the faul
 and after committed cancellation or natural lease expiry/takeover. A remaining
 TTL-live token row is reported separately from actual HTTP read authority. The
 token is held only in private fixture memory and is never exported.
+
+The installed-release job builds the wheel and hashed dependency export, creates
+a clean non-editable environment under /opt, and starts the shipped systemd units
+as a dedicated non-root account. It verifies installed imports/static files, live
+task execution, aggregate monitoring, SIGKILL-to-stale readiness, maintenance-lock
+refusal during API/idle-worker activity, and offline backup/restore after deleting
+the original state. A fresh login, identical ZIP download and a new verified task
+must work after restore. It also runs the packaged default public suite from a
+directory outside the checkout. See [Round 13](ROUND13.md).
 
 CodeQL runs on pushes, pull requests, and a weekly schedule. Dependabot checks Python and GitHub Actions dependencies weekly.
 
@@ -121,15 +131,17 @@ It does not prove:
 
 Those require dedicated staging or local acceptance tests.
 
-The jobs retain two separate artifacts for seven days, preserving available
+The jobs retain four separate artifacts for seven days, preserving available
 reports even when execution fails:
 
 | Artifact | Contents |
 |---|---|
-| `browserops-round12-evidence` | JUnit, screenshots, kernel/browser facts, portable evidence ZIP/restore acceptance/audit export, and 90 provider-free evaluation records with journals |
-| `browserops-round12-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
+| `browserops-round13-evidence` | JUnit, screenshots, kernel/browser facts, portable evidence ZIP/restore acceptance/audit export, and 90 provider-free evaluation records with journals |
+| `browserops-round13-runtime` | Runtime benchmark reports, raw samples, fault authority probes and whitelisted attempt evidence |
+| `browserops-round13-package` | Wheel, hashed dependency export, source/file manifest, deployment templates and documentation |
+| `browserops-round13-release` | Installed-service/recovery report, aggregate status/metrics, synthetic before/after ZIPs and packaged-evaluation summaries |
 
-Private benchmark databases/control state are not exported. Inspect both jobs,
+Private benchmark databases, deployment backups and control state are not exported. Inspect all jobs,
 their artifacts and CodeQL for the same latest commit; preflight records the
 workflow commit/run ID and does not itself claim a launched browser. A fresh
 runtime runner keeps preceding test/evaluation activity outside the benchmark
@@ -145,11 +157,13 @@ run and the diagnostic limits.
 
 ## Release and artifact strategy
 
-When the deployable runtime is ready:
-- build an OCI image in GitHub Actions;
-- publish versioned images to GHCR;
-- attach test and benchmark reports to GitHub Releases;
-- deploy through a protected GitHub Environment;
-- prefer OIDC over long-lived cloud credentials when the deployment target supports it.
+Round 13 produces a source-bound wheel candidate and verifies the native Linux
+service profile. Build and dependency hashes are retained in the package manifest;
+this is not signing or a public release. The runtime profile preserves existing
+rootless Chromium isolation instead of assuming that a nested container permits
+the required namespaces.
 
-GHCR publishing and deployment are intentionally not enabled because production packaging, operational controls, and deployment acceptance remain future milestones.
+Future release work includes signed artifacts, a protected deployment environment,
+external TLS/host acceptance, off-host backup policy and monitoring credentials.
+An OCI profile or GHCR publishing requires its own isolation and lifecycle gate.
+Neither image publishing nor production rollout is enabled by this CI change.

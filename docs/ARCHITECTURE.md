@@ -18,7 +18,8 @@ the agent has no tools for them.
 | Browser execution | Rootless Chromium namespaces for secure workers, host read broker, guarded Playwright tools | Deployment resource quotas, broader sandbox threat validation |
 | Approval | Immutable customer snapshot and payload, revocable authority, separate human-approved execution, atomic local receipt and readback | Approved agent write tools after isolation gates; remote connector reconciliation |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
-| Evidence | Per-attempt journals/reports/screenshots, immutable workspace ZIP storage, role-based downloads, retention and transactional audit export | Replicated object storage, signatures, deployment backup and source-directory retention |
+| Evidence | Per-attempt journals/reports/screenshots, immutable workspace ZIP storage, role-based downloads, retention, transactional audit export and offline deployment backup | Replicated object storage, signatures, scheduled off-host backup and source-directory retention |
+| Operations | Installed systemd API/worker profile, supervisor presence, scoped readiness/metrics and quiescent backup/restore | External deployment/TLS acceptance, alert delivery, aggregate resource capacity and multi-host availability |
 | Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, remote write-outcome reconciliation, deployment process isolation |
 | Evaluation | Executable read-only suite and adversarial integration tests | Independent live-model comparisons and broader unseen tasks |
 
@@ -281,6 +282,24 @@ administrator prune clears their BLOB while retaining metadata and audit history
 These controls do not prevent a host administrator from replacing database files
 or schema. Original capture directories and external copies have separate
 retention. See [Round 12](ROUND12.md) for exact integrity and durability boundaries.
+
+## Installed services and operations
+
+Round 13 installs the runtime wheel outside the checkout and supervises API and
+worker processes through the shipped systemd units. A dedicated service account
+owns private state; code and browser files are read-only to it. Namespace preflight
+and actual browser execution remain separate gates.
+
+Worker presence uses a separate workspace table and heartbeat from task leases.
+Administrator snapshots combine that presence with rolled-back database write
+probes and queue/evidence aggregates. Presence never grants capabilities or proves
+browser/model availability. Metrics have fixed labels and no task or user content.
+
+Each identity-store lifetime holds a shared host lock. Offline backup takes the
+exclusive lock before copying identity and workspace databases. Restore publishes
+only to a fresh destination, preserves durable business/evidence state, and clears
+sessions, worker capabilities and presence. Original capture files are outside the
+backup scope. See [Round 13](ROUND13.md) for the supported boundaries.
 
 ## Cloud engineering and later stages
 

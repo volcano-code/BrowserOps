@@ -28,6 +28,8 @@ the read-only agent**.
 | Browser controls | Mandatory rootless Chromium isolation for secure workers; independent host read broker, reviewed endpoint policy, redirect and WebSocket blocking |
 | Verification | Complete answer records, dual-source join grounding, versioned acceptance contracts and optional independent read-only database grading |
 | Evidence | Immutable workspace ZIP archives, bounded offline verification, role-based downloads, retention and transactional audit export |
+| Operations | Administrator-scoped queue/evidence metrics, database readiness and persistent idle/busy supervisor presence |
+| Deployment | Installed wheel and hashed dependency bundle, Ubuntu systemd services, offline backup/restore and fresh-install cloud acceptance |
 | Evaluation | 30 public business cases, repeatable ordering, complete failure accounting, per-goal/task statistics and replayable contract-bound evidence |
 | Runtime measurements | Reproducible secure-worker batches, event-derived latency, verified-task throughput, real cancellation and supervisor-crash recovery |
 
@@ -36,6 +38,16 @@ plans from the typed goal and copies browser observations. Passing its evaluatio
 does not establish a real model's planning quality, instruction following, or
 resistance to prompt injection. No production deployment, arbitrary-site autonomy,
 external CRM connection, or paid-model validation is implied.
+
+## Installable single-host candidate
+
+[Round 13](docs/ROUND13.md) adds a wheel-based Ubuntu 24.04 deployment with separate
+API and worker services, operational readiness/metrics, and offline backup/restore.
+The release CI job installs the candidate outside the source checkout and exercises
+the actual systemd units, isolated execution, supervisor failure and recovery from
+a private backup after deleting the original data directory. See the
+[installation guide](deploy/README.md). Candidate artifacts are not an automatic
+production release; TLS, off-host backups and host capacity remain deployment work.
 
 ## Quick start: an independently checked run
 
@@ -294,6 +306,8 @@ service/resource limits, operational controls and a deployment-specific threat r
 
 ## Project references
 
+- [Round 13 installed services, monitoring and offline recovery](docs/ROUND13.md)
+- [Single-host deployment guide](deploy/README.md)
 - [Round 12 durable evidence, access and retention](docs/ROUND12.md)
 - [Round 11 business joins and repeatable acceptance](docs/ROUND11.md)
 - [Round 10 lease-bound worker read capabilities](docs/ROUND10.md)

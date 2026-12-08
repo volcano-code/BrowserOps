@@ -13,11 +13,12 @@ from typing import Any
 from .agent_queue import AgentQueueStore
 from .data import CUSTOMERS, DATASET_AS_OF, TICKETS
 from .evidence_store import EvidenceStore
+from .operational_store import OperationalStore
 from .operations import ApprovedOperationStore, OperationError
 from .sqlite_setup import enable_wal
 
 
-class DemoStore(AgentQueueStore, ApprovedOperationStore, EvidenceStore):
+class DemoStore(AgentQueueStore, ApprovedOperationStore, EvidenceStore, OperationalStore):
     """A small persistent store for the demo SaaS and provider-free CI tests.
 
     SQLite is deliberately used for the first vertical slice. A shared production
@@ -33,18 +34,25 @@ class DemoStore(AgentQueueStore, ApprovedOperationStore, EvidenceStore):
             Path(self.db_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self._connection = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
-        self._connection.row_factory = sqlite3.Row
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        if self.db_path != ":memory:":
-            enable_wal(self._connection)
-        # A sealed archive and its access receipt must survive a completed local
-        # SQLite commit. Filesystem/device durability still depends on the host.
-        self._connection.execute("PRAGMA synchronous = FULL")
-        self._init_schema()
-        self._init_agent_queue_schema()
-        self._init_approved_operation_schema()
-        self._init_evidence_schema()
-        self._seed_if_empty()
+        try:
+            self._connection.row_factory = sqlite3.Row
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            if self.db_path != ":memory:":
+                enable_wal(self._connection)
+            # A sealed archive and its access receipt must survive a completed local
+            # SQLite commit. Filesystem/device durability still depends on the host.
+            self._connection.execute("PRAGMA synchronous = FULL")
+            self._init_schema()
+            self._init_agent_queue_schema()
+            self._init_approved_operation_schema()
+            self._init_evidence_schema()
+            self._init_operational_schema()
+            self._seed_if_empty()
+        except BaseException:
+            # A failed cold open is not cached by WorkspaceRegistry. Release its
+            # handle immediately rather than leaking one on every readiness poll.
+            self._connection.close()
+            raise
 
     @property
     def as_of_date(self) -> date:

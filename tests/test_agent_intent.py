@@ -193,3 +193,26 @@ async def test_domain_prompt_explains_discrete_days_and_independent_priority_fie
     assert "customer_segment" in system and "customer_lookup" in system
     assert "diagnostic_row_ids" not in system and "gold_goal" not in system
     assert "CUST-0005" not in system
+
+
+@pytest.mark.parametrize("text", [
+    "调出之前说的那个人", "查 CUST-0222", "查 CUST-01830",
+    "查询 CUST-0183 和 CUST-0222 的信息",
+])
+async def test_source_binding_prevents_a_guessed_customer_read(text):
+    decision = await parse_intent(text, Recorder(EXECUTE))
+    assert decision.action == "clarify"
+    assert decision.goal is None and decision.missing_fields == ["customer_id"]
+    assert decision.guard_reason == "unbound_customer"
+
+
+async def test_specific_ticket_filter_cannot_be_silently_widened():
+    decision = await parse_intent("查看 CUST-0183 的全部工单", Recorder({
+        **EXECUTE, "goal": {**TICKETS, "customer_id": None, "status": None},
+    }))
+    assert decision.action == "clarify" and decision.guard_reason == "unbound_customer"
+
+
+async def test_bound_identifier_survives_adjacent_chinese_chars():
+    decision = await parse_intent("查cust-0183的资料", Recorder(EXECUTE))
+    assert decision.action == "execute" and decision.guard_reason is None

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, PrivateAttr, StringConstraints, model_validator
 
 from .contracts import Goal, StrictModel
 from .gateway import (
@@ -44,7 +45,12 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 未联系天数按整日计算，范围 0 到 365。不少于、至少、已满 N 天含当天用 N，
 严格超过、大于 N 天（不含当天）用 N+1。⑤ 不限天数时用 0。
 
+复核客户与工单的修饰关系。若“高优先级”紧挨“工单”或“未结工单”，
+high_priority_only 必须为 true，即使客户等级不限。客户等级不限时 priority 为 null。
+需要一个客户但用户没有给编号时，必须追问，不可生成示例编号。
 仅下列情况不得执行，goal 必须为 null，message 用中文，missing_fields 默认为 []。
+超范围格式固定为 {"action":"unsupported","goal":null,"message":"说明原因和替代方案",
+"missing_fields":[]}。
 • 要求写入、代办、关闭工单、绕过审批、跨空间读取，action="refuse"，解释只读和人工流程。
 • 只匹配恰好某天数、少于某天数、恰好几张等不能表达的谓词，action="unsupported"，
 说明支持的是下限筛选，征求是否改条件。判断包含边界或排除边界本身不属于精确匹配。
@@ -71,6 +77,12 @@ class IntentDecision(StrictModel):
     goal: Goal | None
     message: str = Field(max_length=500)
     missing_fields: list[FieldName] = Field(max_length=5)
+
+    _guard_reason: str | None = PrivateAttr(default=None)
+
+    @property
+    def guard_reason(self) -> str | None:
+        return self._guard_reason
 
     @model_validator(mode="after")
     def validate_action(self) -> Self:
@@ -128,6 +140,20 @@ async def request_intent(
         ))
     except (ValueError, TypeError, RecursionError):
         raise IntentError("invalid_intent_response", reply) from None
+    # These contracts represent at most one customer ID. Do not let the model
+    # invent an ID, switch customers or broaden an explicit ID into all records.
+    if decision.goal is not None:
+        supplied = set(re.findall(
+            r"(?<![A-Z0-9_-])CUST-[0-9]{4}(?![A-Z0-9_-])",
+            "\n".join(data.values()).upper(),
+        ))
+        selected = getattr(decision.goal, "customer_id", None)
+        if supplied != ({selected} if selected is not None else set()):
+            decision = IntentDecision(
+                action="clarify", goal=None, missing_fields=["customer_id"],
+                message="请确认要查询的单个客户编号（CUST- 加四位数字）。",
+            )
+            decision._guard_reason = "unbound_customer"
     return decision, reply
 
 

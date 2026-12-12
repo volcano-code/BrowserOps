@@ -13,6 +13,10 @@ customer snapshots, separate approval and execution, atomic local write receipts
 and independent saved-record verification. Those write APIs are **not exposed to
 the read-only agent**.
 
+[Real local model experiments and Chinese workbench preview](docs/ROUND14-15.md)
+cover typed tool selection and two separately scored 20-request Chinese sets.
+The live evaluation runs against a synthetic CRM through Playwright.
+
 ## What works today
 
 | Area | Implemented scope |
@@ -23,7 +27,7 @@ the read-only agent**.
 | Agent | Single-agent observe/decide/act loop, five typed business goals, strict decisions, bounded context and execution |
 | Task workbench | Queued submission, automatic status refresh, cancellation, result details, lifecycle timeline |
 | Queue runtime | Local SQLite leases, fenced results, supervised attempt processes, bounded expired-attempt recovery |
-| Planning providers | Deterministic fixture provider; optional OpenAI-compatible Chat Completions adapter |
+| Planning providers | Deterministic fixture provider; optional OpenAI-compatible Chat Completions and local Ollama adapters |
 | Tools | Customer lookup, customer filtering, ticket filtering, page observation, screenshots |
 | Browser controls | Mandatory rootless Chromium isolation for secure workers; independent host read broker, reviewed endpoint policy, redirect and WebSocket blocking |
 | Verification | Complete answer records, dual-source join grounding, versioned acceptance contracts and optional independent read-only database grading |

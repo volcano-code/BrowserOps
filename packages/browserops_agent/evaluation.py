@@ -22,6 +22,7 @@ from pydantic import Field, field_validator, model_validator
 from browserops_browser import ControlledBrowserSession
 
 from .acceptance import acceptance_contract_id, acceptance_contract_sha256
+from .budget import BatchBudget
 from .contracts import AgentTask, RunLimits, StrictModel
 from .evaluation_data import assert_evaluation_dataset
 from .evaluation_evidence import verify_evaluation_result
@@ -219,6 +220,7 @@ async def _run_case(
     grader: DemoReadOnlyGrader,
     baseline: DatabaseSnapshot,
     limits: RunLimits,
+    budget: BatchBudget | None = None,
 ) -> None:
     directory = output / record["artifact_directory"]
     directory.mkdir(parents=True, exist_ok=False)
@@ -234,7 +236,7 @@ async def _run_case(
         phase = "setup"
         async with ControlledBrowserSession({origin}, directory) as session:
             phase = "execution"
-            result = await ReadOnlyAgent(gateway, limits).run(
+            result = await ReadOnlyAgent(gateway, limits, budget).run(
                 case.task, ReadOnlyToolRegistry(session, origin),
                 artifact_dir=directory, grader=grader,
             )
@@ -375,6 +377,7 @@ async def evaluate(
     database_path: Path,
     output: Path,
     limits: RunLimits | None = None,
+    budget: BatchBudget | None = None,
     repetitions: int = 1,
     order_seed: int = 0,
 ) -> dict[str, Any]:
@@ -422,6 +425,8 @@ async def evaluate(
         } for record in records],
         "code": _code_provenance(),
     }
+    if budget is not None:
+        manifest["batch_limits"] = budget.policy()
     # Exclusive reservation prevents a second invocation from overwriting this run.
     with (output / "manifest.json").open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(manifest, indent=2, allow_nan=False) + "\n")
@@ -435,6 +440,8 @@ async def evaluate(
             evaluation_seconds=time.monotonic() - started, finished=finished,
             error_code=error_code,
         )
+        if budget is not None:
+            report["batch_budget"] = budget.snapshot()
         _write_population(output, records)
         write_json(output / "report.json", report)
         summary = {key: value for key, value in report.items() if key != "runs"}
@@ -467,8 +474,14 @@ async def evaluate(
         for case, record in planned:
             await _run_case(
                 case, record, gateway, origin=origin, output=output,
-                grader=grader, baseline=baseline, limits=limits,
+                grader=grader, baseline=baseline, limits=limits, budget=budget,
             )
+            if budget is not None and budget.stop_code is not None:
+                error_code = budget.stop_code
+                for pending in records:
+                    if pending["status"] == "not_run":
+                        pending["error_code"] = budget.stop_code
+                break
             checkpoint()
         try:
             final_snapshot = await asyncio.to_thread(grader.capture)

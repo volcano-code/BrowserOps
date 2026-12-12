@@ -14,6 +14,51 @@ names an acceptance contract published in `acceptance.v1.json`. IDs and canonica
 descriptor hashes bind the rule version; expected rows are not part of task
 instructions. The independent grader derives them from the actual database.
 
+## Five-case development check
+
+The source-only `smoke.v2.json` selection copies the five public v2 development
+cases, one per goal family. Goals are already supplied. This checks execution,
+grading and journal integrity, without measuring natural-language parsing.
+
+```bash
+uv run --no-sync python -m browserops_agent eval --provider fixture \
+  --suite evals/opsbench/smoke.v2.json --repetitions 1 --max-steps 4 \
+  --output artifacts/smoke-v2
+for journal in artifacts/smoke-v2/repeat-001/*/events.jsonl; do
+  uv run --no-sync python -m browserops_agent replay "$journal" || exit 1
+done
+```
+
+## Optional budget for compatible evaluations
+
+Use a dedicated CLI process. The model gateway reads its credential before
+the CLI removes `BROWSEROPS_MODEL_API_KEY` from the environment inherited by
+the demo server, Playwright and Chromium. The same applies to each independent
+worker attempt. These process-wide changes are unsuitable for embedding in
+a concurrent web server. Direct library calls have their own environment.
+
+For an authorized compatible evaluation, review the endpoint, the synthetic
+tasks and all observations first. Configure the two positive environment values
+`BROWSEROPS_MODEL_INPUT_PRICE_PER_MILLION` and
+`BROWSEROPS_MODEL_OUTPUT_PRICE_PER_MILLION` in USD. Use the existing provider
+configuration and add `--batch-budget REQUESTS TOKENS MICRO_USD INPUT_RESERVE`
+to `eval --provider compatible`. Only this flag enables the batch ledger.
+
+* All four numbers are positive integers shared across every case and repeat.
+  MICRO_USD uses millionths of a US dollar. INPUT_RESERVE is a conservative input
+  ceiling per call including the decision schema, tools and all observations.
+* The ledger reserves the input ceiling and current output allowance before
+  sending a request. The allowance is the minimum of the adapter cap, run cap
+  and remaining reported-token budget. Estimates round up per call.
+* A refusal to reserve sends no request. Missing usage, transport uncertainty
+  or a reported overrun stops the batch before another tool or model call.
+  Unknown totals stay null. Remaining cases keep their scheduled IDs and a
+  `not_run` status. Check `batch_limits` in the manifest and `batch_budget` in
+  the report. Individual failures keep their original diagnostics.
+* The input ceiling and prices come from the operator. No local estimate can
+  cap an in-flight charge, account for new provider fees or enforce a
+  cross-process spending limit. Use provider-side limits as well.
+
 ## Run and replay
 
 ```bash

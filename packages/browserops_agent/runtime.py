@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .acceptance import acceptance_contract_id, acceptance_contract_sha256
+from .budget import BatchBudget
 from .completion import completion_error
 from .context import ContextLimitExceeded, build_request
 from .contracts import AgentAnswer, AgentDecision, AgentTask, Finish, RunLimits, ToolAction
@@ -61,7 +62,11 @@ def parse_decision(content: str) -> AgentDecision:
 
 
 class ReadOnlyAgent:
-    def __init__(self, gateway: ModelGateway, limits: RunLimits | None = None) -> None:
+    def __init__(
+        self, gateway: ModelGateway, limits: RunLimits | None = None,
+        budget: BatchBudget | None = None,
+    ) -> None:
+        self.budget = budget
         self.gateway = gateway
         self.limits = limits or RunLimits()
 
@@ -107,6 +112,8 @@ class ReadOnlyAgent:
                     request = build_request(
                         task, observations, self.limits, remaining_output_tokens=remaining
                     )
+                    if self.budget is not None:
+                        self.budget.reserve(request.max_output_tokens)
                     calls += 1
                     journal.append("model_requested", {"call": calls})
                     reply = await self.gateway.complete(request)
@@ -117,6 +124,8 @@ class ReadOnlyAgent:
                     journal.append("model_usage", {
                         "call": calls, "model": reply.model, "usage": asdict(reply.usage)
                     })
+                    if self.budget is not None:
+                        self.budget.settle(reply.usage)
                     if reported_tokens > self.limits.max_reported_tokens:
                         status = "token_limit"
                         break
@@ -179,6 +188,8 @@ class ReadOnlyAgent:
             # The stable code is logged; exception text and model raw output are not.
             status, error_code = "execution_error", "execution_failed"
         finally:
+            if self.budget is not None:
+                self.budget.close_attempt()
             usage_complete = len(usages) == calls and all(
                 usage.input_tokens is not None and usage.output_tokens is not None
                 for usage in usages

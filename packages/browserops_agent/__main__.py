@@ -11,6 +11,7 @@ from pathlib import Path
 
 from browserops_browser import ControlledBrowserSession
 
+from .budget import BatchBudget
 from .contracts import AgentTask, CustomerSegmentGoal, RunLimits
 from .demo import DemoSandbox
 from .evaluation import evaluate, load_suite, validate_evaluation_config
@@ -92,6 +93,11 @@ def parser() -> argparse.ArgumentParser:
                 help="Repeat each public regression task 1–10 times (each run can call a model)",
             )
             command.add_argument(
+                "--batch-budget", nargs=4, type=int,
+                metavar=("REQUESTS", "TOKENS", "MICRO_USD", "INPUT_RESERVE"),
+                help="Compatible evaluations only. Requires both model token prices.",
+            )
+            command.add_argument(
                 "--order-seed", type=int, default=0,
                 help="Reproducible per-repeat case ordering seed, 0 through 2^32-1",
             )
@@ -168,6 +174,11 @@ def main(argv: list[str] | None = None) -> int:
                 provider=args.provider,
             )
         gateway = _gateway(args.provider)
+        budget = None
+        if args.command == "eval" and args.batch_budget is not None:
+            if not isinstance(gateway, OpenAICompatibleGateway):
+                raise GatewayError("batch_configuration")
+            budget = BatchBudget(gateway.config, *args.batch_budget)
         output = args.output or Path("artifacts") / f"{args.command}-{uuid.uuid4().hex[:12]}"
         output.mkdir(parents=True, exist_ok=False)
         with without_model_api_key():
@@ -188,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
                 report = asyncio.run(evaluate(
                     suite, gateway, provider=args.provider, origin=sandbox.origin,
                     database_path=sandbox.database_path, output=output, limits=limits,
-                    repetitions=args.repetitions, order_seed=args.order_seed,
+                    repetitions=args.repetitions, order_seed=args.order_seed, budget=budget,
                 ))
                 summary = {key: value for key, value in report.items() if key != "runs"}
                 print(json.dumps(summary, indent=2))

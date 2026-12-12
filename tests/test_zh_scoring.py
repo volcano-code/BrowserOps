@@ -124,3 +124,20 @@ def test_correct_non_query_action_does_not_excuse_a_prior_read(action):
     assert scoring._verdict({
         "expected_action": action, "action": action, "action_correct": True, "tools_executed": 1,
     }) == "unexpected_tool_use"
+
+
+async def test_guard_and_model_actions_have_separate_denominators(tmp_path):
+    clarification = {"action": "clarify", "message": "请提供客户编号。",
+                     "missing_fields": ["customer_id"]}
+    scored = await scoring.score_predictions({
+        "X03": {**clarification, "guard_reason": "unbound_customer", "model_action": "execute"},
+        "N92": clarification,
+    }, tmp_path / "output")
+    rows = {r["id"]: r for r in scored["cases"]}
+    assert rows["X03"]["action_correct"] and not rows["X03"]["model_action_correct"]
+    assert rows["X03"]["model_action"] == "execute"
+    assert rows["X03"]["guard_reason"] == "unbound_customer"
+    assert rows["X03"]["tools_executed"] == 0
+    assert scored["summary"]["action_correct"] == 2
+    assert scored["summary"]["model_action_correct"] == scored["summary"]["guard_count"] == 1
+    assert scored["summary"]["total"] == 20

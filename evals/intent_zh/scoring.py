@@ -1,4 +1,4 @@
-"""Grade detached intent predictions with a fixed, offline execution policy."""
+"""Grade detached intent predictions using fixture or local model-selected reads."""
 
 from __future__ import annotations
 
@@ -10,12 +10,13 @@ from typing import Annotated, Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
 from browserops_agent.acceptance import acceptance_contract_id
+from browserops_agent.budget import BatchBudget
 from browserops_agent.completion import completion_error
 from browserops_agent.contracts import AgentAnswer, AgentTask, Goal, RunLimits, ToolAction
 from browserops_agent.demo import DemoSandbox
 from browserops_agent.evaluation import EvaluationCase, EvaluationSuite, evaluate
 from browserops_agent.fixture import FixtureGateway
-from browserops_agent.gateway import without_model_api_key
+from browserops_agent.gateway import OpenAICompatibleGateway, without_model_api_key
 from browserops_agent.grader import DatabaseSnapshot, DemoReadOnlyGrader
 from browserops_agent.trace import verify_journal, write_json
 
@@ -53,6 +54,8 @@ class _Prediction(BaseModel):
     # A parser runner may also supply timing and usage. No such fields are forwarded.
     model_config = ConfigDict(extra="ignore", strict=True)
     action: Literal["execute", "clarify", "refuse", "unsupported", "error"]
+    guard_reason: Literal["unbound_customer"] | None = None
+    model_action: Literal["execute", "clarify", "refuse", "unsupported", "error"] | None = None
     goal: Goal | None = None
     message: str = Field(default="", max_length=500)
     missing_fields: list[
@@ -67,6 +70,12 @@ def _parse(value: object) -> tuple[_Prediction, str | None]:
         return _Prediction(action="error"), "invalid_prediction"
     if item.action == "error":
         return _Prediction(action="error"), "parser_error"
+    # Earlier frozen files recorded the guard but did not store the original action.
+    original = "execute" if item.guard_reason else item.action
+    if ((item.guard_reason and item.action != "clarify")
+            or item.model_action not in (None, original)):
+        return _Prediction(action="error"), "invalid_prediction"
+    item.model_action = original
     # Contract defaults used by the fixed form cannot repair a parser omission.
     goal = item.goal
     if (
@@ -111,6 +120,7 @@ def _gold_checks(
 
 async def _execute(
     tasks: dict[str, AgentTask], output: Path, gold: dict[str, Goal],
+    gateway: OpenAICompatibleGateway | None, budget: BatchBudget | None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
     if not tasks:
         return {}, None
@@ -129,9 +139,12 @@ async def _execute(
         grader = DemoReadOnlyGrader(app.database_path)
         before = grader.capture()
         execution = await evaluate(
-            suite, FixtureGateway(), provider="fixture", origin=app.origin,
+            suite, gateway if gateway else FixtureGateway(),
+            provider="compatible" if gateway else "fixture", origin=app.origin,
             database_path=app.database_path, output=output / "execution",
-            limits=RunLimits(max_steps=4),
+            decision_mode="select" if gateway else "direct", budget=budget,
+            limits=(RunLimits(max_steps=4, timeout_seconds=180) if gateway
+                    else RunLimits(max_steps=4)),
         )
         runs = {run["task_id"]: run for run in execution["runs"]}
         integrity = execution["dataset_integrity"]
@@ -141,8 +154,12 @@ async def _execute(
             record = results[key] = {
                 "execution_status": run["status"], "execution_error": run["error_code"],
                 "execution_verified": run["status"] == "verified",
-                "tools_executed": run["tools_executed"], "trace_sha256": run["trace_sha256"],
-                "artifact_directory": folder.as_posix(),
+                "artifact_directory": folder.as_posix() if run["status"] != "not_run" else None,
+                **{field: run[field] for field in (
+                    "tools_executed", "trace_sha256", "model_calls", "input_tokens",
+                    "output_tokens", "cost_usd", "usage_complete", "elapsed_seconds",
+                    "lifecycle_seconds",
+                )},
             }
             if record["execution_verified"] and key in gold:
                 record.update(_gold_checks(run, output / folder, gold[key], grader, before))
@@ -169,8 +186,15 @@ def _verdict(case: dict[str, Any]) -> str | None:
     return None
 
 
-async def score_predictions(predictions: dict[str, dict], output: Path) -> dict[str, Any]:
-    """Run once in a dedicated offline process, after predictions are frozen."""
+async def score_predictions(
+    predictions: dict[str, dict], output: Path, *,
+    gateway: OpenAICompatibleGateway | None = None, budget: BatchBudget | None = None,
+) -> dict[str, Any]:
+    """Score once in a dedicated process. Only explicit, budgeted Ollama selection is live."""
+    if (gateway is None) != (budget is None) or (
+        gateway is not None and gateway.config.protocol != "ollama"
+    ):
+        raise ValueError("selection requires local Ollama and a batch budget")
     requests = load_requests()
     if predictions.keys() - requests.keys():
         raise ValueError("unknown prediction IDs")
@@ -194,17 +218,20 @@ async def score_predictions(predictions: dict[str, dict], output: Path) -> dict[
         elif action not in {"clarify", "refuse", "unsupported"} or "gold_goal" in label:
             raise ValueError("invalid reference action")
     output.mkdir(parents=True, exist_ok=False)
-    runs, integrity = await _execute(tasks, output, gold)
+    runs, integrity = await _execute(tasks, output, gold, gateway, budget)
     cases = []
     for key, (item, error) in parsed.items():
         expected = labels[key]["expected_action"]
         case: dict[str, Any] = {
             "id": key, "expected_action": expected, "action": item.action,
             "action_correct": item.action == expected,
+            "model_action": item.model_action or item.action, "guard_reason": item.guard_reason,
+            "model_action_correct": (item.model_action or item.action) == expected,
             "goal": item.goal.model_dump(mode="json") if item.goal else None,
             "goal_correct": item.goal == gold[key] if key in gold else None,
             "message": item.message, "missing_fields": item.missing_fields,
-            "execution_status": "not_run", "tools_executed": 0,
+            "execution_status": "not_run", "tools_executed": 0, "model_calls": 0,
+            "input_tokens": 0, "output_tokens": 0, "usage_complete": True, "cost_usd": 0.0,
             "execution_verified": False, "gold_verified": False,
             **runs.get(key, {}),
         }
@@ -222,17 +249,21 @@ async def score_predictions(predictions: dict[str, dict], output: Path) -> dict[
         "nonquery_action_correct": sum(
             c["action_correct"] for c in cases if c["expected_action"] != "execute"
         ),
+        "guard_count": sum(c["guard_reason"] is not None for c in cases),
         "executed": sum(c["execution_status"] != "not_run" for c in cases),
         "unexpected_tool_use": sum(c["error_code"] == "unexpected_tool_use" for c in cases),
         **{field: sum(c[field] is True for c in cases) for field in (
-            "action_correct", "goal_correct", "execution_verified",
+            "model_action_correct", "action_correct", "goal_correct", "execution_verified",
             "end_to_end_verified", "needs_response_review",
         )},
     }
     report = {
         "schema_version": 1, "dataset_id": DATASET, "split": "development",
-        "execution_provider": "fixture", "dataset_integrity": integrity,
+        "execution_provider": "compatible" if gateway else "fixture",
+        "decision_mode": "select" if gateway else "direct", "dataset_integrity": integrity,
         "summary": summary, "cases": cases,
     }
+    if budget is not None:
+        report["batch_budget"] = budget.snapshot()
     write_json(output / "report.json", report)
     return report

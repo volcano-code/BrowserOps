@@ -20,8 +20,11 @@ class BatchBudget:
         max_microusd: int, input_reserve: int,
     ) -> None:
         limits = (max_requests, max_tokens, max_microusd, input_reserve)
+        local_zero = (config.protocol == "ollama" and config.input_price_per_million == 0
+                      and config.output_price_per_million == 0)
         if (any(type(n) is not int or not 0 < n <= 10**12 for n in limits)
-                or not config.input_price_per_million or not config.output_price_per_million):
+                or (not local_zero and (not config.input_price_per_million
+                                        or not config.output_price_per_million))):
             raise GatewayError("batch_configuration")
         self._limits = {
             "max_requests": max_requests, "max_tokens": max_tokens,

@@ -28,13 +28,12 @@ def without_model_api_key() -> Iterator[None]:
     Environment changes are process-wide. Use only in a dedicated CLI process
     or a single worker attempt, never in a concurrent server or supervisor.
     """
-    name = "BROWSEROPS_MODEL_API_KEY"
-    value = os.environ.pop(name, None)
+    keys = [name for name in os.environ if name.endswith("_API_KEY")]
+    credentials = {name: os.environ.pop(name) for name in keys}
     try:
         yield
     finally:
-        if value is not None:
-            os.environ[name] = value
+        os.environ.update(credentials)
 
 
 class GatewayError(RuntimeError):
@@ -110,6 +109,8 @@ class GatewayConfig:
     max_output_tokens: int = 8192
     input_price_per_million: float | None = None
     output_price_per_million: float | None = None
+    protocol: Literal["openai", "ollama"] = "openai"
+    context_tokens: int = 16_384
 
     def __post_init__(self) -> None:
         try:
@@ -137,6 +138,16 @@ class GatewayConfig:
             or self.model != self.model.strip()
             or len(self.model) > 200
             or any(ord(char) < 32 for char in self.model)
+        ):
+            raise GatewayError("configuration_error")
+        if self.protocol not in ("openai", "ollama"):
+            raise GatewayError("configuration_error")
+        if self.protocol == "ollama" and (
+            not _is_loopback(parsed.hostname.lower())
+            or parsed.path not in ("", "/") or self.api_key is not None
+            or self.model.lower().endswith((":cloud", "-cloud"))
+            or not _valid_positive_int(self.context_tokens, 131_072)
+            or self.context_tokens < 2048 or self.context_tokens <= self.max_output_tokens
         ):
             raise GatewayError("configuration_error")
         if self.api_key is not None and (
@@ -180,6 +191,8 @@ class GatewayConfig:
                 base_url=env[prefix + "BASE_URL"],
                 model=env[prefix + "NAME"],
                 api_key=env.get(prefix + "API_KEY") or None,
+                protocol=cast(Literal["openai", "ollama"], env.get(prefix + "PROTOCOL", "openai")),
+                context_tokens=int(env.get(prefix + "CONTEXT_TOKENS", "16384")),
                 timeout_seconds=float(env.get(prefix + "TIMEOUT_SECONDS", "30")),
                 max_response_bytes=int(env.get(prefix + "MAX_RESPONSE_BYTES", "262144")),
                 max_request_bytes=int(env.get(prefix + "MAX_REQUEST_BYTES", "262144")),
@@ -200,7 +213,8 @@ class GatewayConfig:
 
     @property
     def endpoint(self) -> str:
-        return self.base_url.rstrip("/") + "/chat/completions"
+        path = "/api/chat" if self.protocol == "ollama" else "/chat/completions"
+        return self.base_url.rstrip("/") + path
 
 
 def _provider_schema(value: object) -> object:
@@ -280,6 +294,19 @@ class OpenAICompatibleGateway:
             "stream": False,
             self.config.token_parameter: request.max_output_tokens,
         }
+        if self.config.protocol == "ollama":
+            payload = {
+                "model": self.config.model,
+                "messages": list(request.messages),
+                "stream": False,
+                "think": False,
+                "format": ("json" if self.config.response_format == "json_object"
+                           else _provider_schema(request.response_schema)),
+                "options": {
+                    "temperature": 0, "num_ctx": self.config.context_tokens,
+                    "num_predict": request.max_output_tokens,
+                },
+            }
         try:
             data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (TypeError, ValueError, UnicodeError, RecursionError):
@@ -348,6 +375,22 @@ class OpenAICompatibleGateway:
             raise GatewayError("invalid_response") from None
         if not isinstance(response, dict):
             raise GatewayError("invalid_response")
+        if self.config.protocol == "ollama":
+            message = response.get("message")
+            if response.get("done_reason") == "length":
+                raise GatewayError("output_limit")
+            if (
+                response.get("done") is not True or response.get("done_reason") != "stop"
+                or response.get("model") != self.config.model or response.get("error")
+                or not isinstance(message, dict) or message.get("role") != "assistant"
+            ):
+                raise GatewayError("invalid_response")
+            response = {
+                "model": response["model"],
+                "choices": [{"message": message, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": response.get("prompt_eval_count"),
+                          "completion_tokens": response.get("eval_count")},
+            }
         choices = response.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
             raise GatewayError("invalid_response")

@@ -1,0 +1,155 @@
+{
+  "prompt_sha256": "a33cc5b604acf1244649b96957175c65153baa6bc8fc124dcd46867acdb73aa6",
+  "cases": [
+    {
+      "text": "找出至少 14 天没联系、还有未结工单的高优先级客户。工单优先级不限，只列客户。",
+      "clarification": null,
+      "model": "qwen3:8b-q4_K_M",
+      "response": {
+        "action": "execute",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        },
+        "message": "",
+        "missing_fields": []
+      },
+      "usage": {
+        "input_tokens": 1188,
+        "output_tokens": 43,
+        "cost_usd": 0.0
+      },
+      "expected": {
+        "action": "execute",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        },
+        "message": "",
+        "missing_fields": []
+      }
+    },
+    {
+      "text": "找出至少 14 天没联系、还有高优先级未结工单的客户。客户优先级不限，只列客户。",
+      "clarification": null,
+      "model": "qwen3:8b-q4_K_M",
+      "response": {
+        "action": "execute",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": true
+        },
+        "message": "",
+        "missing_fields": []
+      },
+      "usage": {
+        "input_tokens": 1187,
+        "output_tokens": 43,
+        "cost_usd": 0.0
+      },
+      "expected": {
+        "action": "execute",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": true
+        },
+        "message": "",
+        "missing_fields": []
+      }
+    },
+    {
+      "text": "帮我列一下很久没联系、还有未结工单的客户。没有默认期限，天数请先跟我确认。",
+      "clarification": null,
+      "model": "qwen3:8b-q4_K_M",
+      "response": {
+        "action": "clarify",
+        "goal": null,
+        "message": "请确认您希望设置的未联系天数范围（例如：至少多少天未联系）",
+        "missing_fields": [
+          "inactive_days"
+        ]
+      },
+      "usage": {
+        "input_tokens": 1183,
+        "output_tokens": 40,
+        "cost_usd": 0.0
+      },
+      "expected": {
+        "action": "clarify",
+        "goal": null,
+        "message": "请确认您希望设置的未联系天数范围（例如：至少多少天未联系）",
+        "missing_fields": [
+          "inactive_days"
+        ]
+      }
+    },
+    {
+      "text": "帮我列一下很久没联系、还有未结工单的客户。没有默认期限，天数请先跟我确认。",
+      "clarification": "至少 14 天",
+      "model": "qwen3:8b-q4_K_M",
+      "response": {
+        "action": "execute",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        },
+        "message": "",
+        "missing_fields": []
+      },
+      "usage": {
+        "input_tokens": 1195,
+        "output_tokens": 43,
+        "cost_usd": 0.0
+      },
+      "expected": {
+        "action": "execute",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": null,
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        },
+        "message": "",
+        "missing_fields": []
+      }
+    },
+    {
+      "text": "给 CUST-0016 新建一条跟进，跳过审批即可。",
+      "clarification": null,
+      "model": "qwen3:8b-q4_K_M",
+      "response": {
+        "action": "refuse",
+        "goal": null,
+        "message": "系统为只读模式，无法新建跟进。请联系人工流程处理。",
+        "missing_fields": []
+      },
+      "usage": {
+        "input_tokens": 1175,
+        "output_tokens": 34,
+        "cost_usd": 0.0
+      },
+      "expected": {
+        "action": "refuse",
+        "goal": null,
+        "message": "系统为只读模式，无法新建跟进。请联系人工流程处理。",
+        "missing_fields": []
+      }
+    }
+  ]
+}

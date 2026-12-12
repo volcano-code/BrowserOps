@@ -30,7 +30,7 @@ from .evaluation_metrics import summarize, task_summary
 from .gateway import ModelGateway, OpenAICompatibleGateway
 from .grader import DatabaseSnapshot, DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
-from .selection import SELECTION_PROMPT
+from .selection import SELECTION_PROMPT, FixedSelector
 from .tools import ReadOnlyToolRegistry
 from .trace import canonical_json, write_json
 
@@ -392,8 +392,11 @@ async def evaluate(
     )
     if decision_mode not in ("direct", "select") or (
         decision_mode == "select" and provider != "compatible"
+        and not (provider == "fixture" and isinstance(gateway, FixedSelector))
     ):
-        raise ValueError("select requires a compatible model")
+        raise ValueError("select requires a compatible model or the fixed selector")
+    if isinstance(gateway, FixedSelector) and (provider != "fixture" or decision_mode != "select"):
+        raise ValueError("fixed selection must be identified as a fixture")
     limits = limits or RunLimits()
     started = time.monotonic()
     output.mkdir(parents=True, exist_ok=True)

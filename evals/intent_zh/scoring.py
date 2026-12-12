@@ -18,6 +18,7 @@ from browserops_agent.evaluation import EvaluationCase, EvaluationSuite, evaluat
 from browserops_agent.fixture import FixtureGateway
 from browserops_agent.gateway import OpenAICompatibleGateway, without_model_api_key
 from browserops_agent.grader import DatabaseSnapshot, DemoReadOnlyGrader
+from browserops_agent.selection import FixedSelector
 from browserops_agent.trace import verify_journal, write_json
 
 DATA = Path(__file__).resolve().parent
@@ -126,6 +127,7 @@ def _gold_checks(
 async def _execute(
     tasks: dict[str, AgentTask], output: Path, gold: dict[str, Goal],
     gateway: OpenAICompatibleGateway | None, budget: BatchBudget | None, split: Split,
+    fixed_select: bool,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
     if not tasks:
         return {}, None
@@ -143,12 +145,13 @@ async def _execute(
     with without_model_api_key(), DemoSandbox(output / "demo", dataset_id=DATASET) as app:
         grader = DemoReadOnlyGrader(app.database_path)
         before = grader.capture()
+        controller = gateway or (FixedSelector() if fixed_select else FixtureGateway())
         execution = await evaluate(
-            suite, gateway if gateway else FixtureGateway(),
+            suite, controller,
             provider="compatible" if gateway else "fixture", origin=app.origin,
             database_path=app.database_path, output=output / "execution",
-            decision_mode="select" if gateway else "direct", budget=budget,
-            limits=(RunLimits(max_steps=4, timeout_seconds=180) if gateway
+            decision_mode="select" if gateway or fixed_select else "direct", budget=budget,
+            limits=(RunLimits(max_steps=4, timeout_seconds=180) if gateway or fixed_select
                     else RunLimits(max_steps=4)),
         )
         runs = {run["task_id"]: run for run in execution["runs"]}
@@ -196,12 +199,23 @@ async def score_predictions(
     gateway: OpenAICompatibleGateway | None = None, budget: BatchBudget | None = None,
     split: Split = "development",
 ) -> dict[str, Any]:
-    """Score once in a dedicated process. Only explicit, budgeted Ollama selection is live."""
+    return await score_population(
+        predictions, output, load_requests(split), _index("grader-key.zh.jsonl", split),
+        split=split, gateway=gateway, budget=budget, fixed_select=False,
+    )
+
+
+async def score_population(
+    predictions: dict[str, dict], output: Path, requests: dict[str, str],
+    labels: dict[str, dict[str, Any]], *, split: Split,
+    gateway: OpenAICompatibleGateway | None = None, budget: BatchBudget | None = None,
+    fixed_select: bool = True,
+) -> dict[str, Any]:
+    """Only explicit, budgeted local model selection is live. No labels enter the agent."""
     if (gateway is None) != (budget is None) or (
         gateway is not None and gateway.config.protocol != "ollama"
     ):
         raise ValueError("selection requires local Ollama and a batch budget")
-    requests = load_requests(split)
     if predictions.keys() - requests.keys():
         raise ValueError("unknown prediction IDs")
     parsed = {}
@@ -213,7 +227,6 @@ async def score_predictions(
             # Do not expose reference IDs or use any label in execution planning.
             tasks[key] = AgentTask(task_id=f"query-{index:02d}", instruction=text, goal=item.goal)
 
-    labels = _index("grader-key.zh.jsonl", split)
     if labels.keys() != requests.keys():
         raise ValueError("requests and labels have different IDs")
     gold = {}
@@ -224,7 +237,7 @@ async def score_predictions(
         elif action not in {"clarify", "refuse", "unsupported"} or "gold_goal" in label:
             raise ValueError("invalid reference action")
     output.mkdir(parents=True, exist_ok=False)
-    runs, integrity = await _execute(tasks, output, gold, gateway, budget, split)
+    runs, integrity = await _execute(tasks, output, gold, gateway, budget, split, fixed_select)
     cases = []
     for key, (item, error) in parsed.items():
         expected = labels[key]["expected_action"]
@@ -266,7 +279,8 @@ async def score_predictions(
     report = {
         "schema_version": 1, "dataset_id": DATASET, "split": split,
         "execution_provider": "compatible" if gateway else "fixture",
-        "decision_mode": "select" if gateway else "direct", "dataset_integrity": integrity,
+        "decision_mode": "select" if gateway or fixed_select else "direct",
+        "dataset_integrity": integrity,
         "summary": summary, "cases": cases,
     }
     if budget is not None:

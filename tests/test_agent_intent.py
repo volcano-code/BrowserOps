@@ -216,3 +216,23 @@ async def test_specific_ticket_filter_cannot_be_silently_widened():
 async def test_bound_identifier_survives_adjacent_chinese_chars():
     decision = await parse_intent("查cust-0183的资料", Recorder(EXECUTE))
     assert decision.action == "execute" and decision.guard_reason is None
+
+
+@pytest.mark.parametrize(("reply", "allowed"), [
+    ("CUST-0183", True), ("  cust-0183 ", True), ("CUST-0222", False),
+    ("CUST-0200", False), ("不是 CUST-0183", False), ("CUST-0183 或 CUST-0222", False),
+])
+async def test_disambiguation_requires_an_exact_supplied_choice(reply, allowed):
+    decision = await parse_intent(
+        "候选是 CUST-0183 和 CUST-0222，等我选一个再查档案", Recorder(EXECUTE),
+        clarification=reply,
+    )
+    assert decision.action == ("execute" if allowed else "clarify")
+    assert (decision.goal is not None) is allowed
+
+
+async def test_single_choice_cannot_switch_to_an_unrelated_customer():
+    decision = await parse_intent(
+        "查 CUST-0222", Recorder(EXECUTE), clarification="CUST-0183",
+    )
+    assert decision.action == "clarify"

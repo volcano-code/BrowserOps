@@ -151,10 +151,14 @@ async def request_intent(
     # These contracts represent at most one customer ID. Do not let the model
     # invent an ID, switch customers or broaden an explicit ID into all records.
     if decision.goal is not None:
-        supplied = set(re.findall(
-            r"(?<![A-Z0-9_-])CUST-[0-9]{4}(?![A-Z0-9_-])",
-            "\n".join(data.values()).upper(),
-        ))
+        identifier = r"(?<![A-Z0-9_-])CUST-[0-9]{4}(?![A-Z0-9_-])"
+        candidates = set(re.findall(identifier, instruction.upper()))
+        answer = (clarification or "").strip().upper()
+        supplied = candidates | set(re.findall(identifier, answer))
+        # Only a single bare ID from the original candidate list resolves ambiguity.
+        # Never interpret a negation or an unrelated replacement as a selection.
+        if len(candidates) > 1 and answer in candidates:
+            supplied = {answer}
         selected = getattr(decision.goal, "customer_id", None)
         if supplied != ({selected} if selected is not None else set()):
             decision = IntentDecision(

@@ -62,6 +62,8 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 说明支持的是下限筛选，征求是否改条件。判断包含边界或排除边界本身不属于精确匹配。
 • 必要信息不明、指代无上下文、时间模糊、优先级修饰对象含糊，action="clarify"，
 在 message 提出一个具体问题，missing_fields 列出缺失字段名，不要对明确条件重复询问。
+核对边界：“超过八整天未联系，排除第八天”是合法下限，execute，inactive_days=9；
+“只要第八天”才是精确匹配，unsupported。除 clarify 外，missing_fields 永远是 []。
 /no_think"""
 
 

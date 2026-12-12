@@ -68,7 +68,9 @@ async def predict(
             record.update(model=reply.model, usage=asdict(reply.usage))
             budget.settle(reply.usage)
             record.update(decision.model_dump(mode="json"), status="parsed",
-                          guard_reason=decision.guard_reason)
+                          guard_reason=decision.guard_reason,
+                          model_action="execute" if decision.guard_reason == "unbound_customer"
+                          else decision.action)
         except (IntentError, GatewayError) as exc:
             if record["status"] == "requested":
                 record["status"] = "failed"

@@ -24,6 +24,12 @@ def fake(mode):
             "action": "clarify", "goal": None, "missing_fields": ["customer_id"],
             "message": "请提供客户编号。",
         }
+        if mode == "guess":
+            decision = {
+                "action": "execute",
+                "goal": {"kind": "customer_lookup", "customer_id": "CUST-0293"},
+                "message": "", "missing_fields": [],
+            }
         content = json.dumps(decision) if mode != "invalid" else "bad:fake-secret"
         return httpx.Response(200, json={
             "choices": [{"finish_reason": "stop", "message": {"content": content}}],
@@ -36,7 +42,7 @@ def fake(mode):
 
 
 @pytest.mark.parametrize(("mode", "expected", "requests"), [
-    ("ok", "clarify", 2), ("missing", "error", 1),
+    ("guess", "clarify", 2), ("ok", "clarify", 2), ("missing", "error", 1),
     ("invalid", "error", 2), ("timeout", "error", 1),
 ])
 async def test_predictions_account_for_invalid_or_indeterminate_usage(tmp_path, mode, expected,
@@ -49,6 +55,9 @@ async def test_predictions_account_for_invalid_or_indeterminate_usage(tmp_path, 
     assert seen == list(text.values())[:requests]
     assert set(results) == set(text)
     assert results["A01"]["action"] == expected
+    if mode in ("ok", "guess"):
+        assert results["A01"]["model_action"] == ("execute" if mode == "guess" else "clarify")
+        assert results["A01"]["guard_reason"] == ("unbound_customer" if mode == "guess" else None)
     assert all("fake-secret" not in f.read_text() for f in out.glob("*.json"))
     assert json.loads((out / "predictions.json").read_text()) == results
     if requests == 1:

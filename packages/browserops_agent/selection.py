@@ -46,6 +46,8 @@ ticket_lookup 需要满足 customer_id 和 status 的工单。
 customer_support_overview 需要目标客户档案及该客户全部状态的工单。
 customer_followup_candidates 需要符合条件的客户列表及所有客户的未结工单。
 程序负责统计工单数量并应用 high_priority_only 和 min_open_tickets。
+crm.find_customers 的 priority 必须原样取 goal.priority，包括 null。
+high_priority_only 只约束工单级别，绝不改变客户级别。
 自行选择工具与顺序，覆盖所需范围后立刻选择 finish。即使行数为零也必须覆盖全部范围。
 status=completed 表示已成功拿到该范围的所有完整记录，不要因为没有看到明细而重复相同操作。
 不要重放已完成动作。只请求还没拿到的数据，全部拿齐则输出 {"action":{"name":"finish"}}。

@@ -211,3 +211,8 @@ def test_json_schema_only_lists_read_tools_and_finish():
         assert definition["additionalProperties"] is False
         assert set(definition["required"]) == set(definition["properties"])
     assert names == {"crm.get_customer", "crm.find_customers", "support.find_tickets", "finish"}
+
+
+def test_priority_projection_explained_in_selector_prompt():
+    prompt = request().messages[0]["content"]
+    assert "goal.priority" in prompt and "工单级别" in prompt

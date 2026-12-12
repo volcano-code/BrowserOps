@@ -87,3 +87,18 @@ def test_installed_evaluation_uses_packaged_suite_over_unrelated_working_directo
     assert len(load_suite(args.suite).cases) == 30
     explicit = agent_command.parser().parse_args(["eval", "--suite", "custom-suite.json"])
     assert explicit.suite == Path("custom-suite.json")
+
+
+def test_only_the_rootless_worker_needs_an_unmasked_proc_mount() -> None:
+    units = Path(__file__).resolve().parents[1] / "deploy" / "systemd"
+    api = (units / "browserops-api.service").read_text().splitlines()
+    worker = (units / "browserops-worker@.service").read_text().splitlines()
+    for setting in ("User=browserops", "NoNewPrivileges=yes", "CapabilityBoundingSet=",
+                    "ProtectSystem=strict", "PrivateDevices=yes", "ProtectKernelModules=yes"):
+        assert setting in api and setting in worker
+    for setting in ("ProtectKernelTunables=yes", "ProtectKernelLogs=yes"):
+        assert setting in api and setting not in worker
+    assert "ReadOnlyPaths=/sys" in worker
+    assert "SystemCallFilter=~syslog" in worker
+    assert any(line.startswith("ExecStartPre=/opt/browserops/venv/bin/browserops-isolation ")
+               for line in worker)

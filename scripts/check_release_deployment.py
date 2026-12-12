@@ -102,6 +102,8 @@ def check_service_identity() -> None:
                       .splitlines() if ":" in line)
         require(int(fields["Uid"].split()[1]) == expected_uid, "service_uid_mismatch")
         require(fields["NoNewPrivs"].strip() == "1", "service_no_new_privileges_missing")
+        require(all(int(fields[key].strip(), 16) == 0 for key in ("CapEff", "CapBnd", "CapAmb")),
+                "service_capabilities_present")
         require(os.readlink(f"/proc/{pid}/cwd") == str(STATE), "service_cwd_mismatch")
         arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\x00")
         require(arguments[0].decode().startswith(str(PREFIX / "venv/bin") + "/"),
@@ -244,6 +246,8 @@ def check(output: Path, wheel: Path) -> int:
                  "--name", "Release fixture", "--owner", "release-admin")
         host_cli("browserops_demo.auth_cli", "member-set", "operations",
                  "release-viewer", "viewer")
+        host_userns_limit = Path("/proc/sys/user/max_user_namespaces")
+        initial_limit = host_userns_limit.read_bytes()
         report["stage"] = "systemd_start_and_queue"
         service("start", API)
         with httpx.Client(base_url=ORIGIN, trust_env=False, timeout=10) as client:
@@ -273,6 +277,7 @@ def check(output: Path, wheel: Path) -> int:
                 archive_bytes=len(before), journal_events=manifest["journal_events"],
                 systemd_isolated_task_verified=True, live_api_backup_blocked=True,
                 service_user_verified=True, service_no_new_privileges=True,
+                service_capability_sets_empty=True,
                 service_cwd_and_interpreter_verified=True,
             )
             def ready_metrics():
@@ -374,7 +379,8 @@ def check(output: Path, wheel: Path) -> int:
             new_content, _ = completed_archive(client, new_run)
             (output / "post-restore-task.zip").write_bytes(new_content)
             require(business_digest(client) == baseline, "post_restore_business_changed")
-            report["post_restore_task_verified"] = True
+            require(host_userns_limit.read_bytes() == initial_limit, "host_userns_limit_changed")
+            report.update(post_restore_task_verified=True, host_userns_limit_unchanged=True)
         report.update(status="passed", stage="complete")
         return 0
     except Exception as exc:

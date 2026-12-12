@@ -476,3 +476,28 @@ time.sleep(60)
             parent.kill()
         parent.wait(timeout=5)
         os.close(read_fd)
+
+
+@pytest.mark.parametrize(("diagnostic", "reason"), [
+    ("bwrap: Can't mount proc on /newroot/proc: Operation not permitted",
+     "kernel_preflight_failed_proc_mount"),
+    ("bwrap: cannot open /proc/sys/user/max_user_namespaces: Read-only file system",
+     "kernel_preflight_failed_userns_limit"),
+    ("bwrap: Creating new namespace failed: Permission denied",
+     "kernel_preflight_failed_namespace"),
+])
+def test_preflight_reports_only_allowlisted_kernel_categories(
+    monkeypatch, browser_bundle, diagnostic, reason,
+) -> None:
+    permit_host_user(monkeypatch)
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/true")
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *_, **__: subprocess.CompletedProcess([], 1, "", diagnostic + " /private/token"),
+    )
+    launch = BubblewrapBrowserLaunch(str(browser_bundle))
+    with pytest.raises(BrowserIsolationUnavailable) as error:
+        launch.prepare()
+    assert error.value.reason == reason
+    assert "private" not in str(error.value)
+    assert launch.evidence["enforced"] is False

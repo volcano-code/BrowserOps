@@ -168,6 +168,14 @@ class BubblewrapBrowserLaunch:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise BrowserIsolationUnavailable("kernel_preflight_failed") from error
         if result.returncode != 0:
+            # Never forward stderr: it can contain private paths and environment data.
+            for marker, category in (
+                ("Can't mount proc on ", "proc_mount"),
+                ("max_user_namespaces", "userns_limit"),
+                ("Creating new namespace failed", "namespace"),
+            ):
+                if marker in (result.stderr or ""):
+                    raise BrowserIsolationUnavailable(f"kernel_preflight_failed_{category}")
             raise BrowserIsolationUnavailable("kernel_preflight_failed")
         try:
             data = json.loads(result.stdout)

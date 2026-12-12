@@ -27,9 +27,11 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ProtectKernelTunables=yes
+# Rootless bwrap mounts private procfs and limits user namespaces inside it.
+# ProtectKernelTunables and ProtectKernelLogs add incompatible /proc submounts.
+ReadOnlyPaths=/sys
+SystemCallFilter=~syslog
 ProtectKernelModules=yes
-ProtectKernelLogs=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes

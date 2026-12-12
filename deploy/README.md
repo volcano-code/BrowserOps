@@ -141,6 +141,16 @@ executable memory. `RestrictNamespaces=yes`, `PrivateNetwork=yes` and
 `MemoryDenyWriteExecute=yes` are incompatible with this profile. Do not copy those
 settings from a generic web-service template without new acceptance tests.
 
+The API keeps `ProtectKernelTunables` and `ProtectKernelLogs`. The worker
+needs an unmasked procfs for its private PID namespace. The systemd masks add
+locked mounts under /proc, and Bubblewrap 0.9 also needs to set the user
+namespace limit inside its new namespace to disable further nesting. The
+worker uses read-only /sys and blocks the syslog syscall. It relies on
+the dedicated non-root UID and empty capability sets for host procfs
+permissions. This differs from masking host procfs files. Keep the host's
+namespace settings unchanged. The installed gate checks effective, bounding
+and ambient capabilities and compares the host limit before and after tasks.
+
 `KillMode=mixed` first signals the main process, allowing the worker to stop its
 attempt and seal available evidence. After the 30-second stop timeout, systemd
 kills remaining unit processes. A forced shutdown may leave a lease to expire or

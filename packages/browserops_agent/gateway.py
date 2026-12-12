@@ -39,7 +39,10 @@ def without_model_api_key() -> Iterator[None]:
 class GatewayError(RuntimeError):
     """A stable error code without response bodies, credentials, or endpoint URLs."""
 
-    def __init__(self, code: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self, code: str, *, status_code: int | None = None, usage: ModelUsage | None = None,
+    ) -> None:
+        self.usage = usage
         self.code = code
         self.status_code = status_code
         super().__init__(code)
@@ -378,7 +381,10 @@ class OpenAICompatibleGateway:
         if self.config.protocol == "ollama":
             message = response.get("message")
             if response.get("done_reason") == "length":
-                raise GatewayError("output_limit")
+                raise GatewayError("output_limit", usage=self._parse_usage({
+                    "prompt_tokens": response.get("prompt_eval_count"),
+                    "completion_tokens": response.get("eval_count"),
+                }))
             if (
                 response.get("done") is not True or response.get("done_reason") != "stop"
                 or response.get("model") != self.config.model or response.get("error")
@@ -396,20 +402,28 @@ class OpenAICompatibleGateway:
             raise GatewayError("invalid_response")
         choice = choices[0]
         if choice.get("finish_reason") == "length":
-            raise GatewayError("output_limit")
+            raise GatewayError("output_limit", usage=self._parse_usage(response.get("usage")))
         if choice.get("finish_reason") != "stop":
             raise GatewayError("invalid_response")
         message = choice.get("message")
         if not isinstance(message, dict):
             raise GatewayError("invalid_response")
         if message.get("refusal"):
-            raise GatewayError("provider_refusal")
+            raise GatewayError(
+                "provider_refusal", usage=self._parse_usage(response.get("usage"))
+            )
         content = message.get("content")
         if not isinstance(content, str) or not content.strip() or message.get("tool_calls"):
             raise GatewayError("invalid_response")
         model = response.get("model", self.config.model)
         if not isinstance(model, str) or not model.strip() or len(model) > 200:
             raise GatewayError("invalid_response")
+        # Never persist an exact credential reflected by a compatible endpoint.
+        key = self.config.api_key
+        if key and (key in model or key in content):
+            raise GatewayError(
+                "invalid_response", usage=self._parse_usage(response.get("usage"))
+            )
         return ModelReply(
             content=content, model=model, usage=self._parse_usage(response.get("usage"))
         )

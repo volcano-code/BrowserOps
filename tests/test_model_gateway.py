@@ -438,3 +438,21 @@ async def test_proxy_environment_is_not_used(monkeypatch: pytest.MonkeyPatch) ->
             GatewayConfig(base_url=f"http://127.0.0.1:{port}/v1", model="local-model")
         )
         assert (await gateway.complete(request())).content == '{"action":"observe"}'
+
+
+@pytest.mark.parametrize("field", ["model", "content"])
+async def test_echoed_key_is_not_forwarded_to_logs_or_predictions(field):
+    secret = "demo-private-key"
+    body = completion()
+    if field == "model":
+        body["model"] = "served-" + secret
+    else:
+        body["choices"][0]["message"]["content"] = json.dumps({"message": secret})
+    gateway = OpenAICompatibleGateway(
+        config(api_key=secret), transport=httpx.MockTransport(lambda req: httpx.Response(
+            200, json=body,
+        )),
+    )
+    with pytest.raises(GatewayError, match="invalid_response") as exc:
+        await gateway.complete(request())
+    assert secret not in str(exc.value)

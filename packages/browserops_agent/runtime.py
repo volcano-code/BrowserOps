@@ -124,7 +124,17 @@ class ReadOnlyAgent:
                         self.budget.reserve(request.max_output_tokens)
                     calls += 1
                     journal.append("model_requested", {"call": calls})
-                    reply = await self.gateway.complete(request)
+                    try:
+                        reply = await self.gateway.complete(request)
+                    except GatewayError as exc:
+                        if exc.usage is not None:
+                            usages.append(exc.usage)
+                            journal.append("model_usage", {
+                                "call": calls, "model": "unavailable", "usage": asdict(exc.usage),
+                            })
+                            if self.budget is not None:
+                                self.budget.settle(exc.usage)
+                        raise
                     usages.append(reply.usage)
                     reported_tokens += (reply.usage.input_tokens or 0) + (
                         reply.usage.output_tokens or 0

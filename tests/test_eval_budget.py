@@ -89,6 +89,8 @@ def test_prices_are_required_and_fixture_budget_is_rejected_before_creating_outp
 
 
 @pytest.mark.parametrize(("mode", "code", "requests"), [
+    ("length", "batch_request_limit", 1),
+    ("refusal", "batch_request_limit", 1),
     ("underfunded", "batch_token_limit", 0),
     ("missing", "batch_usage_unknown", 1),
     ("timeout", "batch_usage_unknown", 1),
@@ -100,6 +102,10 @@ async def test_offline_batch_stops_and_retains_all_planned_cases(
     class Session:
         def __init__(self, origins, directory):
             self.allowed_origins = origins
+            self.blocked_requests = []
+
+        def evidence_json(self):
+            return "[]"
 
         async def __aenter__(self):
             return self
@@ -115,7 +121,8 @@ async def test_offline_batch_stops_and_retains_all_planned_cases(
             raise httpx.ReadTimeout("private", request=request)
         return httpx.Response(200, json={
             "usage": None if mode == "missing" else {"prompt_tokens": 3, "completion_tokens": 2},
-            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+            "choices": [{"finish_reason": "length" if mode == "length" else "stop",
+                         "message": {"content": "{}", "refusal": mode == "refusal"}}],
         })
 
     monkeypatch.setattr(evaluation, "ControlledBrowserSession", Session)
@@ -131,6 +138,12 @@ async def test_offline_batch_stops_and_retains_all_planned_cases(
         database_path=database, output=output, budget=budget,
     ), timeout=5)
     assert result["error_code"] == code
+    if mode in ("length", "refusal"):
+        assert result["batch_budget"]["reported_tokens"] == 5
+        assert result["runs"][0]["input_tokens"] == 3
+        assert result["runs"][0]["error_code"] == (
+            "output_limit" if mode == "length" else "provider_refusal"
+        )
     assert result["status"] == "failed"
     assert result["batch_budget"]["requests"] == len(received) == requests
     assert result["planned_runs"] == len(result["runs"]) == 30

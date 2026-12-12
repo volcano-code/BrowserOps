@@ -87,6 +87,8 @@ def test_local_invalid_result_is_redacted(fields, error):
     with pytest.raises(GatewayError, match=error) as caught:
         gateway._parse_response(json.dumps(reply() | fields).encode())
     assert "secret" not in str(caught.value)
+    if error == "output_limit":
+        assert caught.value.usage.input_tokens == 84 and caught.value.usage.output_tokens == 11
 
 
 def test_key_mask_covers_inherited_model_provider_variables_and_restores(monkeypatch):

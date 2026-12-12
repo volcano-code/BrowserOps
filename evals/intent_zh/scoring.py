@@ -58,7 +58,7 @@ class _Prediction(BaseModel):
     # A parser runner may also supply timing and usage. No such fields are forwarded.
     model_config = ConfigDict(extra="ignore", strict=True)
     action: Literal["execute", "clarify", "refuse", "unsupported", "error"]
-    guard_reason: Literal["unbound_customer"] | None = None
+    guard_reason: Literal["unbound_customer", "unsupported_days"] | None = None
     model_action: Literal["execute", "clarify", "refuse", "unsupported", "error"] | None = None
     goal: Goal | None = None
     message: str = Field(default="", max_length=500)
@@ -76,7 +76,8 @@ def _parse(value: object) -> tuple[_Prediction, str | None]:
         return _Prediction(action="error"), "parser_error"
     # Earlier frozen files recorded the guard but did not store the original action.
     original = "execute" if item.guard_reason else item.action
-    if ((item.guard_reason and item.action != "clarify")
+    if ((item.guard_reason == "unbound_customer" and item.action != "clarify")
+            or (item.guard_reason == "unsupported_days" and item.action != "unsupported")
             or item.model_action not in (None, original)):
         return _Prediction(action="error"), "invalid_prediction"
     item.model_action = original

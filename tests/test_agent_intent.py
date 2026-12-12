@@ -245,3 +245,38 @@ async def test_prompt_separates_absent_segment_bounds_from_strict_weeks():
     assert "7×N+1" in prompt
     assert "工单可有可无" in prompt and "今天联系过也包括" in prompt
     assert "customer_segment 不限时间用 null" in prompt
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("超过四周没联系的低级客户", 29), ("已满三周未联系的客户", 21),
+    ("严格大于19个整日未联系", 20), ("客户不限制上次联系时间", None),
+    ("不限联系时间的客户", None),
+])
+async def test_bound_days_keep_the_original_proposal(text, expected):
+    decision = await parse_intent(text, Recorder({
+        **EXECUTE, "goal": {"kind": "customer_segment", "priority": None, "inactive_days": 2},
+    }))
+    assert decision.goal.inactive_days == expected
+    assert decision.day_adjustment == {"proposed": 2, "applied": expected}
+
+
+@pytest.mark.parametrize("text", [
+    "不超过四周未联系的客户", "未联系恰好一天的客户",
+    "至少七天且不超过二十天没联系", "超过365天没联系的客户",
+])
+async def test_no_lower_bound_substitution_for_other_operators(text):
+    result = await parse_intent(text, Recorder({
+        **EXECUTE, "goal": {"kind": "customer_segment", "priority": None, "inactive_days": 2},
+    }))
+    assert result.goal is None and result.action == "unsupported"
+    assert result.guard_reason == "unsupported_days"
+
+
+@pytest.mark.parametrize(("text", "days"), [
+    ("不少于两周未联系", 14), ("超过一百零九天没联系", 110),
+    ("至少三百六十五天没联系", 365), ("超过四个星期未联系", 29),
+    ("工单积压超过九天，客户不限联系时间", None),
+])
+def test_explicit_day_bounds(text, days):
+    from browserops_agent.contact_days import contact_bound
+    assert contact_bound(text) == days

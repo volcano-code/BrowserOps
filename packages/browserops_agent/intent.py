@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, PrivateAttr, StringConstraints, model_validator
 
+from .contact_days import contact_bound
 from .contracts import Goal, StrictModel
 from .gateway import (
     ModelGateway,
@@ -93,6 +94,12 @@ class IntentDecision(StrictModel):
     message: str = Field(max_length=500)
     missing_fields: list[FieldName] = Field(max_length=5)
 
+    _day_adjustment: dict[str, int | None] | None = PrivateAttr(default=None)
+
+    @property
+    def day_adjustment(self) -> dict[str, int | None] | None:
+        return self._day_adjustment
+
     _guard_reason: str | None = PrivateAttr(default=None)
 
     @property
@@ -173,6 +180,24 @@ async def request_intent(
                 message="请确认要查询的单个客户编号（CUST- 加四位数字）。",
             )
             decision._guard_reason = "unbound_customer"
+    goal = decision.goal
+    if goal is not None and goal.kind in ("customer_segment", "customer_followup_candidates"):
+        bound = contact_bound("。".join(data.values()))
+        if bound == "unsupported":
+            decision = IntentDecision(
+                action="unsupported", goal=None, missing_fields=[],
+                message="仅支持 0 到 365 天的未联系天数下限，请调整筛选条件。",
+            )
+            decision._guard_reason = "unsupported_days"
+        elif bound is not None:
+            normalized = (None if goal.kind == "customer_segment" else 0) if (
+                bound == "unlimited"
+            ) else bound
+            if goal.inactive_days != normalized:
+                raw = decision.model_dump(mode="json")
+                raw["goal"]["inactive_days"] = normalized
+                decision = IntentDecision.model_validate(raw)
+                decision._day_adjustment = {"proposed": goal.inactive_days, "applied": normalized}
     return decision, reply
 
 

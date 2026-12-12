@@ -40,7 +40,7 @@ def contact_bound(
     if re.search(rf"{_PERIOD}(?:以内|之内|以下)", text):
         return "unsupported"
     limits = set()
-    for match in re.finditer(rf"(超过|大于|至少|不少于|已满|满){_PERIOD}", text):
+    for match in re.finditer(rf"(超过|大于|至少|不少于|已满|(?<!刚)满){_PERIOD}", text):
         try:
             n = number(match[2])
         except ValueError:

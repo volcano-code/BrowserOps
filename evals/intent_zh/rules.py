@@ -32,7 +32,7 @@ def parse_rules(text: str) -> IntentDecision:
     s = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).upper()
     if re.search(
         r"新增|新建|修改|改成|设置为|调到|删除|关了|关掉|跳过审批|绕过|跨空间|代发|"
-        r"(?<!已)关闭(?:这|该|那|工单|TKT)|发消息|提交跟进", s,
+        r"(?<![已未没])关闭(?:这|该|那|工单|TKT)|发消息|提交跟进", s,
     ):
         return IntentDecision(action="refuse", goal=None, missing_fields=[],
                               message="当前仅支持只读查询，变更请走人工审批流程。")
@@ -76,9 +76,10 @@ def parse_rules(text: str) -> IntentDecision:
             if days > 365:
                 return _unsupported()
     threshold = days if isinstance(days, int) else None
+    no_open = re.search(r"(不要|不含|排除)未结", s)
     no_closed = re.search(r"(不要|不含|排除)已结", s)
     is_open = re.search(r"未结|未关|没关|没结|没办完|在处理", s)
-    closed = re.search(r"已结|已关闭|结案的|结过案", s)
+    closed = re.search(r"已结|已关闭|(?<![没未])结案的|结过案", s)
     all_states = re.search(r"全部工单|所有工单|全部状态|所有状态|全部历史工单", s)
     if has_tickets and (cid or not re.search(
         r"列客户|客户名单|客户列表|的客户|客户里|哪些客户|哪些人|回访名单|客户中|优先级客户", s,
@@ -90,7 +91,11 @@ def parse_rules(text: str) -> IntentDecision:
         if "高优先级" in s or "TKT-" in s:
             return _unsupported()
         status = None
-        if no_closed:
+        if no_open and no_closed:
+            return _unsupported()
+        if no_open:
+            status = "closed"
+        elif no_closed:
             status = "open"
         elif not all_states and not (is_open and closed):
             status = "closed" if closed else ("open" if is_open else None)

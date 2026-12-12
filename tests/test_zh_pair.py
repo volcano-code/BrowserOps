@@ -54,7 +54,8 @@ def local_gateway(monkeypatch):
     def respond(request):
         payload = json.loads(request.content)
         data = json.loads(payload["messages"][1]["content"])
-        assert set(data) == {"instruction", "goal", "observations"}
+        assert set(data) == {"instruction", "goal", "observations", "filters"}
+        assert data["filters"] == {"customers": {"customer_id": data["goal"]["customer_id"]}}
         calls.append(data)
         if data["observations"]:
             assert set(data["observations"][0]) == {"status", "action", "row_count", "as_of"}

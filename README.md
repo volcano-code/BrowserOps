@@ -17,6 +17,10 @@ the read-only agent**.
 cover typed tool selection and two separately scored 20-request Chinese sets.
 The live evaluation runs against a synthetic CRM through Playwright.
 
+[Compare rules, model parsing and constrained tool selection](docs/ROUND16.md)
+on shared Chinese inputs. The workbench regression also covers the difference
+between high-priority customers and high-priority tickets.
+
 ## What works today
 
 | Area | Implemented scope |

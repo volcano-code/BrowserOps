@@ -44,3 +44,15 @@ def test_no_unsafe_default(text, action):
     result = parse_rules(text)
     assert result.action == action
     assert result.goal is None and result.message
+
+
+@pytest.mark.parametrize(("text", "field", "expected"), [
+    ("超过五周没联系的客户。刚满五周的先不要", "inactive_days", 36),
+    ("查 CUST-0042 结案的工单，不要未结的", "status", "closed"),
+    ("查 CUST-0042 还没结案的工单", "status", "open"),
+    ("未关闭工单至少四张的高优先级客户", "min_open_tickets", 4),
+])
+def test_exclusions_and_status_modifiers(text, field, expected):
+    proposal = parse_rules(text)
+    assert proposal.action == "execute"
+    assert proposal.goal.model_dump()[field] == expected

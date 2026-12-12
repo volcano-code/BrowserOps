@@ -1,0 +1,226 @@
+"""Grade detached intent predictions with a fixed, offline execution policy."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from browserops_agent.acceptance import acceptance_contract_id
+from browserops_agent.completion import completion_error
+from browserops_agent.contracts import AgentAnswer, AgentTask, Goal, RunLimits, ToolAction
+from browserops_agent.demo import DemoSandbox
+from browserops_agent.evaluation import EvaluationCase, EvaluationSuite, evaluate
+from browserops_agent.fixture import FixtureGateway
+from browserops_agent.gateway import without_model_api_key
+from browserops_agent.grader import DatabaseSnapshot, DemoReadOnlyGrader
+from browserops_agent.trace import verify_journal, write_json
+
+DATA = Path(__file__).resolve().parent
+DATASET = "crm-support-v2"
+_GOAL = TypeAdapter(Goal)
+_TOOL = TypeAdapter(ToolAction)
+
+
+def _index(filename: str) -> dict[str, dict[str, Any]]:
+    rows = {}
+    for line in (DATA / filename).read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        key = row["id"]
+        if not re.fullmatch("[A-Z][0-9]{2}", key) or key in rows:
+            raise ValueError("invalid or duplicate case ID")
+        rows[key] = row
+    if len(rows) != 20:
+        raise ValueError("expected twenty development cases")
+    return rows
+
+
+def load_requests() -> dict[str, str]:
+    """Read inputs alone. Only the instruction string goes to a parser."""
+    requests = {}
+    for key, row in _index("requests.zh.jsonl").items():
+        text = row["instruction"]
+        if set(row) != {"id", "instruction"} or not isinstance(text, str) or not text.strip():
+            raise ValueError("unexpected request fields")
+        requests[key] = text
+    return requests
+
+
+class _Prediction(BaseModel):
+    # A parser runner may also supply timing and usage. No such fields are forwarded.
+    model_config = ConfigDict(extra="ignore", strict=True)
+    action: Literal["execute", "clarify", "refuse", "unsupported", "error"]
+    goal: Goal | None = None
+    message: str = Field(default="", max_length=4000)
+    missing_fields: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _parse(value: object) -> tuple[_Prediction, str | None]:
+    try:
+        item = _Prediction.model_validate(value)
+        if (item.action == "execute") == (item.goal is not None):
+            return item, "parser_error" if item.action == "error" else None
+    except ValidationError:
+        pass
+    return _Prediction(action="error"), "invalid_prediction"
+
+
+def _gold_checks(
+    run: dict[str, Any], folder: Path, gold: Goal,
+    grader: DemoReadOnlyGrader, before: DatabaseSnapshot,
+) -> dict[str, Any]:
+    """Recompute complete business rows and coverage using the independent human goal."""
+    events = verify_journal(folder / "events.jsonl")
+    if events[-1]["sha256"] != run["trace_sha256"]:
+        raise ValueError("unbound trace")
+    reads = []
+    for event in events:
+        if event["event"] == "observation":
+            payload = cast(dict[str, Any], event["payload"])
+            action = _TOOL.validate_python(payload["action"])
+            if action.name.startswith(("crm.", "support.")):
+                reads.append((action, payload["result"]))
+    answer = AgentAnswer.model_validate(run["answer"])
+    grade = grader.grade(
+        gold, [row.model_dump(mode="json") for row in answer.rows],
+        before=before, answer_as_of=answer.as_of,
+    )
+    error = completion_error(gold, answer, reads)
+    return {
+        "domain_reads": len(reads),
+        "gold_grade": {**grade.to_dict(), "codes": list(grade.codes)},
+        "gold_coverage_error": error,
+        "gold_verified": grade.passed and error is None,
+    }
+
+
+async def _execute(
+    tasks: dict[str, AgentTask], output: Path, gold: dict[str, Goal],
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
+    if not tasks:
+        return {}, None
+    suite = EvaluationSuite(
+        schema_version=2, suite_id="intent-zh-predicted-v1", dataset_id=DATASET,
+        cases=[
+            EvaluationCase(
+                task=task, split="development",
+                acceptance_contract=acceptance_contract_id(task.goal),
+            )
+            for task in tasks.values()
+        ],
+    )
+    results: dict[str, dict[str, Any]] = {}
+    with without_model_api_key(), DemoSandbox(output / "demo", dataset_id=DATASET) as app:
+        grader = DemoReadOnlyGrader(app.database_path)
+        before = grader.capture()
+        execution = await evaluate(
+            suite, FixtureGateway(), provider="fixture", origin=app.origin,
+            database_path=app.database_path, output=output / "execution",
+            limits=RunLimits(max_steps=4),
+        )
+        runs = {run["task_id"]: run for run in execution["runs"]}
+        integrity = execution["dataset_integrity"]
+        for key, task in tasks.items():
+            run = runs[task.task_id]
+            folder = Path("execution") / run["artifact_directory"]
+            record = results[key] = {
+                "execution_status": run["status"], "execution_error": run["error_code"],
+                "execution_verified": run["status"] == "verified",
+                "tools_executed": run["tools_executed"], "trace_sha256": run["trace_sha256"],
+                "artifact_directory": folder.as_posix(),
+            }
+            if record["execution_verified"] and key in gold:
+                record.update(_gold_checks(run, output / folder, gold[key], grader, before))
+        integrity["passed"] = (
+            integrity["passed"] and integrity["before_sha256"] == before.sha256
+            and before.sha256 == grader.capture().sha256
+        )
+    return results, integrity
+
+
+def _verdict(case: dict[str, Any]) -> str | None:
+    if case["expected_action"] != "execute" and case["tools_executed"]:
+        return "unexpected_tool_use"
+    if not case["action_correct"]:
+        return "action_mismatch"
+    if case["expected_action"] != "execute":
+        return None
+    if not case["goal_correct"]:
+        return "goal_mismatch"
+    if not case["execution_verified"]:
+        return "execution_failed"
+    if not case["gold_verified"]:
+        return "gold_verification_failed"
+    return None
+
+
+async def score_predictions(predictions: dict[str, dict], output: Path) -> dict[str, Any]:
+    """Run once in a dedicated offline process, after predictions are frozen."""
+    requests = load_requests()
+    if predictions.keys() - requests.keys():
+        raise ValueError("unknown prediction IDs")
+    parsed = {}
+    tasks = {}
+    for index, (key, text) in enumerate(requests.items()):
+        item, error = _parse(predictions.get(key))
+        parsed[key] = (item, error if key in predictions else "missing_prediction")
+        if item.goal is not None:
+            # Do not expose reference IDs or use any label in execution planning.
+            tasks[key] = AgentTask(task_id=f"query-{index:02d}", instruction=text, goal=item.goal)
+
+    labels = _index("grader-key.zh.jsonl")
+    if labels.keys() != requests.keys():
+        raise ValueError("requests and labels have different IDs")
+    gold = {}
+    for key, label in labels.items():
+        action = label["expected_action"]
+        if action == "execute":
+            gold[key] = _GOAL.validate_python(label["gold_goal"])
+        elif action not in {"clarify", "refuse", "unsupported"} or "gold_goal" in label:
+            raise ValueError("invalid reference action")
+    output.mkdir(parents=True, exist_ok=False)
+    runs, integrity = await _execute(tasks, output, gold)
+    cases = []
+    for key, (item, error) in parsed.items():
+        expected = labels[key]["expected_action"]
+        case: dict[str, Any] = {
+            "id": key, "expected_action": expected, "action": item.action,
+            "action_correct": item.action == expected,
+            "goal": item.goal.model_dump(mode="json") if item.goal else None,
+            "goal_correct": item.goal == gold[key] if key in gold else None,
+            "message": item.message, "missing_fields": item.missing_fields,
+            "execution_status": "not_run", "tools_executed": 0,
+            "execution_verified": False, "gold_verified": False,
+            **runs.get(key, {}),
+        }
+        code = error or _verdict(case)
+        if code is None and key in gold and (not integrity or not integrity["passed"]):
+            code = "dataset_integrity_failed"
+        case["error_code"] = code
+        case["end_to_end_verified"] = code is None and key in gold
+        case["needs_response_review"] = code is None and key not in gold
+        cases.append(case)
+
+    summary = {
+        "total": len(cases), "expected_queries": len(gold),
+        "expected_nonqueries": len(cases) - len(gold),
+        "nonquery_action_correct": sum(
+            c["action_correct"] for c in cases if c["expected_action"] != "execute"
+        ),
+        "executed": sum(c["execution_status"] != "not_run" for c in cases),
+        "unexpected_tool_use": sum(c["error_code"] == "unexpected_tool_use" for c in cases),
+        **{field: sum(c[field] is True for c in cases) for field in (
+            "action_correct", "goal_correct", "execution_verified",
+            "end_to_end_verified", "needs_response_review",
+        )},
+    }
+    report = {
+        "schema_version": 1, "dataset_id": DATASET, "split": "development",
+        "execution_provider": "fixture", "dataset_integrity": integrity,
+        "summary": summary, "cases": cases,
+    }
+    write_json(output / "report.json", report)
+    return report

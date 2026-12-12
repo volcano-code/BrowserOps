@@ -27,9 +27,10 @@ from .contracts import AgentTask, RunLimits, StrictModel
 from .evaluation_data import assert_evaluation_dataset
 from .evaluation_evidence import verify_evaluation_result
 from .evaluation_metrics import summarize, task_summary
-from .gateway import ModelGateway
+from .gateway import ModelGateway, OpenAICompatibleGateway
 from .grader import DatabaseSnapshot, DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
+from .selection import SELECTION_PROMPT
 from .tools import ReadOnlyToolRegistry
 from .trace import canonical_json, write_json
 
@@ -221,6 +222,7 @@ async def _run_case(
     baseline: DatabaseSnapshot,
     limits: RunLimits,
     budget: BatchBudget | None = None,
+    decision_mode: str = "direct",
 ) -> None:
     directory = output / record["artifact_directory"]
     directory.mkdir(parents=True, exist_ok=False)
@@ -236,7 +238,7 @@ async def _run_case(
         phase = "setup"
         async with ControlledBrowserSession({origin}, directory) as session:
             phase = "execution"
-            result = await ReadOnlyAgent(gateway, limits, budget).run(
+            result = await ReadOnlyAgent(gateway, limits, budget, decision_mode).run(
                 case.task, ReadOnlyToolRegistry(session, origin),
                 artifact_dir=directory, grader=grader,
             )
@@ -248,7 +250,7 @@ async def _run_case(
             record["answer_sha256"] = _answer_fingerprint(record["answer"])
             if result.status == "verified":
                 phase = "evidence"
-                verify_evaluation_result(directory, case.task, limits, result_value)
+                verify_evaluation_result(directory, case.task, limits, result_value, decision_mode)
             phase = "teardown"
         phase = "post_snapshot"
         after = await asyncio.to_thread(grader.capture)
@@ -378,6 +380,7 @@ async def evaluate(
     output: Path,
     limits: RunLimits | None = None,
     budget: BatchBudget | None = None,
+    decision_mode: str = "direct",
     repetitions: int = 1,
     order_seed: int = 0,
 ) -> dict[str, Any]:
@@ -387,6 +390,10 @@ async def evaluate(
     validate_evaluation_config(
         suite, repetitions=repetitions, order_seed=order_seed, provider=provider,
     )
+    if decision_mode not in ("direct", "select") or (
+        decision_mode == "select" and provider != "compatible"
+    ):
+        raise ValueError("select requires a compatible model")
     limits = limits or RunLimits()
     started = time.monotonic()
     output.mkdir(parents=True, exist_ok=True)
@@ -425,6 +432,16 @@ async def evaluate(
         } for record in records],
         "code": _code_provenance(),
     }
+    manifest["decision_mode"] = decision_mode
+    if decision_mode == "select":
+        manifest["selection_prompt_sha256"] = hashlib.sha256(SELECTION_PROMPT.encode()).hexdigest()
+    if isinstance(gateway, OpenAICompatibleGateway):
+        cfg = gateway.config
+        manifest["adapter"] = {
+            "protocol": cfg.protocol, "format": cfg.response_format,
+            "context_tokens": cfg.context_tokens if cfg.protocol == "ollama" else None,
+            "max_output_tokens": cfg.max_output_tokens,
+        }
     if budget is not None:
         manifest["batch_limits"] = budget.policy()
     # Exclusive reservation prevents a second invocation from overwriting this run.
@@ -440,6 +457,7 @@ async def evaluate(
             evaluation_seconds=time.monotonic() - started, finished=finished,
             error_code=error_code,
         )
+        report["decision_mode"] = decision_mode
         if budget is not None:
             report["batch_budget"] = budget.snapshot()
         _write_population(output, records)
@@ -475,6 +493,7 @@ async def evaluate(
             await _run_case(
                 case, record, gateway, origin=origin, output=output,
                 grader=grader, baseline=baseline, limits=limits, budget=budget,
+                decision_mode=decision_mode,
             )
             if budget is not None and budget.stop_code is not None:
                 error_code = budget.stop_code

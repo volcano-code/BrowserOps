@@ -526,3 +526,32 @@ def test_journal_replay_detects_changed_reordered_or_incomplete_events(
     journal.path.write_text("\n".join(lines) + "\n")
     with pytest.raises(ValueError):
         verify_journal(journal.path)
+
+
+async def test_selection_uses_rows_only_after_explicit_finish(tmp_path, runtime_store):
+    gateway = ScriptedGateway(
+        action("crm.get_customer", customer_id="CUST-0005"), action("finish"),
+    )
+    customer = record(runtime_store)
+    tools = FakeTools({"rows": [customer], "as_of": None})
+    result = await ReadOnlyAgent(gateway, decision_mode="select").run(
+        lookup_task(), tools, artifact_dir=tmp_path / "case",
+        grader=DemoReadOnlyGrader(runtime_store.db_path),
+    )
+    assert result.status == "verified" and result.model_calls == 2
+    assert customer["email"] not in str(gateway.requests[-1].messages)
+    assert result.answer.rows[0].email == customer["email"]
+    events = verify_journal(tmp_path / "case/events.jsonl")
+    assert events[0]["payload"]["decision_mode"] == "select"
+    decisions = [e["payload"] for e in events if e["event"] == "decision"]
+    assert decisions[-1] == {"action": {"name": "finish"}}
+
+
+async def test_selection_does_not_synthesize_missing_reads(tmp_path):
+    gateway = ScriptedGateway(action("finish"))
+    result = await ReadOnlyAgent(gateway, decision_mode="select").run(
+        lookup_task(), FakeTools(), artifact_dir=tmp_path / "missing",
+    )
+    assert result.status == "invalid_completion"
+    assert result.error_code == "finish_without_relevant_observation"
+    assert result.tools_executed == 0

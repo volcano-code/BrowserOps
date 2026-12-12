@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
 from browserops_agent.acceptance import acceptance_contract_id
 from browserops_agent.completion import completion_error
@@ -54,18 +54,30 @@ class _Prediction(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
     action: Literal["execute", "clarify", "refuse", "unsupported", "error"]
     goal: Goal | None = None
-    message: str = Field(default="", max_length=4000)
-    missing_fields: list[str] = Field(default_factory=list, max_length=20)
+    message: str = Field(default="", max_length=500)
+    missing_fields: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    ] = Field(default_factory=list, max_length=5)
 
 
 def _parse(value: object) -> tuple[_Prediction, str | None]:
     try:
         item = _Prediction.model_validate(value)
-        if (item.action == "execute") == (item.goal is not None):
-            return item, "parser_error" if item.action == "error" else None
     except ValidationError:
-        pass
-    return _Prediction(action="error"), "invalid_prediction"
+        return _Prediction(action="error"), "invalid_prediction"
+    if item.action == "error":
+        return _Prediction(action="error"), "parser_error"
+    # Contract defaults used by the fixed form cannot repair a parser omission.
+    goal = item.goal
+    if (
+        (item.action == "execute") != (goal is not None)
+        or (goal is not None and goal.model_fields_set != set(type(goal).model_fields))
+        or (goal is None and not item.message.strip())
+        or (item.action == "clarify") != bool(item.missing_fields)
+        or len(set(item.missing_fields)) != len(item.missing_fields)
+    ):
+        return _Prediction(action="error"), "invalid_prediction"
+    return item, None
 
 
 def _gold_checks(

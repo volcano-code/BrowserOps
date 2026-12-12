@@ -102,3 +102,25 @@ async def test_wrong_goals_even_when_both_empty_and_nonquery_reads_fail(tmp_path
     assert rows["X03"]["error_code"] == "unexpected_tool_use"
     assert rows["X03"]["tools_executed"] > 0
     assert not rows["X03"]["end_to_end_verified"]
+
+
+async def test_intent_forbids_implicit_goal_defaults_or_incomplete_clarification(tmp_path):
+    report = await scoring.score_predictions({
+        "A17": {"action": "execute", "goal": {
+            "kind": "customer_followup_candidates", "priority": "high",
+        }},
+        "N92": {"action": "clarify", "message": "想查多久？"},
+        "X03": {"action": "clarify", "missing_fields": ["customer_id"]},
+        "C51": {"action": "refuse", "message": "不能关闭。", "missing_fields": ["id"]},
+    }, tmp_path / "out")
+    by_id = {case["id"]: case for case in report["cases"]}
+    for key in ("A17", "N92", "X03", "C51"):
+        assert by_id[key]["error_code"] == "invalid_prediction"
+    assert report["summary"]["executed"] == report["summary"]["goal_correct"] == 0
+
+
+@pytest.mark.parametrize("action", ["clarify", "refuse", "unsupported"])
+def test_correct_non_query_action_does_not_excuse_a_prior_read(action):
+    assert scoring._verdict({
+        "expected_action": action, "action": action, "action_correct": True, "tools_executed": 1,
+    }) == "unexpected_tool_use"

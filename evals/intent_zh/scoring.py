@@ -22,27 +22,31 @@ from browserops_agent.trace import verify_journal, write_json
 
 DATA = Path(__file__).resolve().parent
 DATASET = "crm-support-v2"
+Split = Literal["development", "held_out"]
 _GOAL = TypeAdapter(Goal)
 _TOOL = TypeAdapter(ToolAction)
 
 
-def _index(filename: str) -> dict[str, dict[str, Any]]:
+def _index(filename: str, split: Split = "development") -> dict[str, dict[str, Any]]:
     rows = {}
-    for line in (DATA / filename).read_text(encoding="utf-8").splitlines():
+    if split not in ("development", "held_out"):
+        raise ValueError("invalid split")
+    folder = DATA if split == "development" else DATA / "held_out"
+    for line in (folder / filename).read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
         key = row["id"]
         if not re.fullmatch("[A-Z][0-9]{2}", key) or key in rows:
             raise ValueError("invalid or duplicate case ID")
         rows[key] = row
     if len(rows) != 20:
-        raise ValueError("expected twenty development cases")
+        raise ValueError("expected twenty cases")
     return rows
 
 
-def load_requests() -> dict[str, str]:
+def load_requests(split: Split = "development") -> dict[str, str]:
     """Read inputs alone. Only the instruction string goes to a parser."""
     requests = {}
-    for key, row in _index("requests.zh.jsonl").items():
+    for key, row in _index("requests.zh.jsonl", split).items():
         text = row["instruction"]
         if set(row) != {"id", "instruction"} or not isinstance(text, str) or not text.strip():
             raise ValueError("unexpected request fields")
@@ -120,7 +124,7 @@ def _gold_checks(
 
 async def _execute(
     tasks: dict[str, AgentTask], output: Path, gold: dict[str, Goal],
-    gateway: OpenAICompatibleGateway | None, budget: BatchBudget | None,
+    gateway: OpenAICompatibleGateway | None, budget: BatchBudget | None, split: Split,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
     if not tasks:
         return {}, None
@@ -128,7 +132,7 @@ async def _execute(
         schema_version=2, suite_id="intent-zh-predicted-v1", dataset_id=DATASET,
         cases=[
             EvaluationCase(
-                task=task, split="development",
+                task=task, split=split,
                 acceptance_contract=acceptance_contract_id(task.goal),
             )
             for task in tasks.values()
@@ -189,13 +193,14 @@ def _verdict(case: dict[str, Any]) -> str | None:
 async def score_predictions(
     predictions: dict[str, dict], output: Path, *,
     gateway: OpenAICompatibleGateway | None = None, budget: BatchBudget | None = None,
+    split: Split = "development",
 ) -> dict[str, Any]:
     """Score once in a dedicated process. Only explicit, budgeted Ollama selection is live."""
     if (gateway is None) != (budget is None) or (
         gateway is not None and gateway.config.protocol != "ollama"
     ):
         raise ValueError("selection requires local Ollama and a batch budget")
-    requests = load_requests()
+    requests = load_requests(split)
     if predictions.keys() - requests.keys():
         raise ValueError("unknown prediction IDs")
     parsed = {}
@@ -207,7 +212,7 @@ async def score_predictions(
             # Do not expose reference IDs or use any label in execution planning.
             tasks[key] = AgentTask(task_id=f"query-{index:02d}", instruction=text, goal=item.goal)
 
-    labels = _index("grader-key.zh.jsonl")
+    labels = _index("grader-key.zh.jsonl", split)
     if labels.keys() != requests.keys():
         raise ValueError("requests and labels have different IDs")
     gold = {}
@@ -218,7 +223,7 @@ async def score_predictions(
         elif action not in {"clarify", "refuse", "unsupported"} or "gold_goal" in label:
             raise ValueError("invalid reference action")
     output.mkdir(parents=True, exist_ok=False)
-    runs, integrity = await _execute(tasks, output, gold, gateway, budget)
+    runs, integrity = await _execute(tasks, output, gold, gateway, budget, split)
     cases = []
     for key, (item, error) in parsed.items():
         expected = labels[key]["expected_action"]
@@ -258,7 +263,7 @@ async def score_predictions(
         )},
     }
     report = {
-        "schema_version": 1, "dataset_id": DATASET, "split": "development",
+        "schema_version": 1, "dataset_id": DATASET, "split": split,
         "execution_provider": "compatible" if gateway else "fixture",
         "decision_mode": "select" if gateway else "direct", "dataset_integrity": integrity,
         "summary": summary, "cases": cases,

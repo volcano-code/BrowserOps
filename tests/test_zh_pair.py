@@ -159,3 +159,29 @@ async def test_only_select_tools_no_reparse_no_labels_and_keep_denominators(
         assert by_id["J38"]["input_tokens"] == 100 and by_id["J38"]["output_tokens"] == 24
     with pytest.raises(FileExistsError):
         await pair.run(source, output, [limit, 368640, 1, 4096])
+
+
+async def test_frozen_challenge_cannot_cross_splits(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    folder = tmp_path / "held_out"
+    folder.mkdir()
+    for name in ("requests.zh.jsonl", "grader-key.zh.jsonl"):
+        (folder / name).write_bytes((scoring.DATA / name).read_bytes())
+    source_files(source)
+    monkeypatch.setattr(scoring, "DATA", tmp_path)
+    assert len(scoring.load_requests("held_out")) == 20
+    with pytest.raises(ValueError):
+        scoring.load_requests("../outside")
+    with pytest.raises(ValueError):
+        pair._load(source, "held_out")
+    manifest = json.loads((source / "manifest.json").read_text())
+    write_json(source / "manifest.json", {**manifest, "split": "held_out"})
+    report = await scoring.score_predictions({}, tmp_path / "empty", split="held_out")
+    assert report["split"] == "held_out" and report["summary"]["executed"] == 0
+    with pytest.raises(ValueError):
+        pair._load(source, "held_out")
+    write_json(source / "grading/report.json", {
+        "split": "held_out",
+        "summary": json.loads((source / "summary.json").read_text())["summary"],
+    })
+    assert len(pair._load(source, "held_out")[0]) == 20

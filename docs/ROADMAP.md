@@ -118,8 +118,10 @@ boundary; Python/Node and the independent grader remain trusted host processes.
 - [ ] Measure larger repeated workloads on a specified staging host before setting service objectives or capacity claims.
 - [ ] Add external-connector verification and deployment-specific isolation/resource acceptance.
 - [x] Durable workspace evidence archives, role-based downloads, bounded portable verification, retention and audit export (Round 12).
-- [ ] Deployment-specific object storage, replication/backup acceptance, and host capture-directory retention.
-- [ ] Deployable packaging, release validation, and operational monitoring.
+- [x] Quiescent host backup/restore with maintenance locking, fresh-destination validation and session/capability revocation (Round 13).
+- [x] Installable wheel/dependency bundle, actual systemd service acceptance, scoped operational readiness and supervisor/queue/evidence metrics (Round 13).
+- [ ] Deployment-specific object storage, off-host replication, scheduled backups, and host capture-directory retention.
+- [ ] Signed production releases, external TLS/deployment acceptance, collector credentials and operational alert delivery.
 - [ ] Introduce a durable workflow engine only when measured recovery needs justify it.
 
 ## Technology integration policy

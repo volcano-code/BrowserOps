@@ -532,7 +532,7 @@ async def test_cancellation_propagates_after_persisting_an_interrupted_partial_r
 async def test_preflight_checks_and_hashes_the_resolved_headless_binary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entrypoint: str
 ) -> None:
-    from scripts import check_browser_isolation
+    from browserops_browser import preflight as check_browser_isolation
 
     selected = tmp_path / "chrome-headless-shell"
     selected.write_bytes(b"exact selected browser bytes")

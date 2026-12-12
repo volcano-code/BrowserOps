@@ -22,6 +22,7 @@ from pathlib import Path
 from threading import BoundedSemaphore, RLock
 from typing import TYPE_CHECKING, Any
 
+from .maintenance import MaintenanceLease
 from .security import PERMISSIONS, SESSION_IDLE_SECONDS, SESSION_TTL_SECONDS, allows
 from .sqlite_setup import enable_wal
 
@@ -136,27 +137,30 @@ class IdentityStore:
         self.path = (
             str(Path(path).expanduser().resolve()) if str(path) != ":memory:" else ":memory:"
         )
-        if self.path != ":memory:":
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = RLock()
-        self._connection = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
-        self._connection.row_factory = sqlite3.Row
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        if self.path != ":memory:":
-            enable_wal(self._connection)
-            Path(self.path).chmod(0o600)
-            for suffix in ("-wal", "-shm"):
-                companion = Path(self.path + suffix)
-                if companion.exists():
-                    companion.chmod(0o600)
+        self._runtime_lease: MaintenanceLease | None = None
         try:
+            # Hold this across the entire API/worker/admin lifetime, including
+            # idle periods. Offline backups cannot race supported writers.
+            if self.path != ":memory:":
+                self._runtime_lease = MaintenanceLease(Path(self.path).parent)
+            self._connection = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
+            self._connection.row_factory = sqlite3.Row
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            if self.path != ":memory:":
+                enable_wal(self._connection)
+                Path(self.path).chmod(0o600)
+                for suffix in ("-wal", "-shm"):
+                    companion = Path(self.path + suffix)
+                    if companion.exists():
+                        companion.chmod(0o600)
             self._init_schema()
+            # Warm this before serving logins so a first unknown account does not
+            # perform two password derivations when an existing account performs one.
+            self._dummy_hash = _dummy_password_hash()
         except BaseException:
-            self._connection.close()
+            self.close()
             raise
-        # Warm this before serving logins so a first unknown account does not
-        # perform two password derivations when an existing account performs one.
-        self._dummy_hash = _dummy_password_hash()
 
     def _init_schema(self) -> None:
         statements = (
@@ -187,6 +191,10 @@ class IdentityStore:
             )""",
             "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)",
             "CREATE INDEX IF NOT EXISTS idx_audit_workspace ON security_audit(workspace_id,id)",
+            "CREATE TABLE IF NOT EXISTS identity_probe ("
+            "singleton INTEGER PRIMARY KEY CHECK(singleton=1),"
+            "value INTEGER NOT NULL CHECK(value IN (0,1)))",
+            "INSERT OR IGNORE INTO identity_probe(singleton,value) VALUES(1,0)",
         )
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -283,7 +291,13 @@ class IdentityStore:
 
     def close(self) -> None:
         with self._lock:
-            self._connection.close()
+            try:
+                connection = getattr(self, "_connection", None)
+                if connection is not None:
+                    connection.close()
+            finally:
+                if self._runtime_lease is not None:
+                    self._runtime_lease.close()
 
     @staticmethod
     def _public_user(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:

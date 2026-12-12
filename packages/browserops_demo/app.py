@@ -5,8 +5,8 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock
@@ -30,7 +30,9 @@ from .identity import (
     RateLimitError,
     SessionGrant,
 )
+from .monitoring import MonitoringService, prometheus_metrics
 from .operation_service import ApprovedOperationService
+from .operational_store import OperationalError
 from .operations import OperationError
 from .security import SESSION_TTL_SECONDS, SecurityConfig, allows
 from .store import DemoStore, get_default_store
@@ -190,20 +192,48 @@ def create_app(
         if registry is not None
         else (IdentityStore(security.identity_path) if security.mode == "secure" else None)
     )
-    workspaces = (
-        registry
-        if registry is not None
-        else (WorkspaceRegistry(security, identities) if identities is not None else None)
-    )
-    application = FastAPI(
-        title="BrowserOps CRM Operations Workbench",
-        version="0.3.0",
-        description="Workspace-scoped operations with revocable sessions and role checks.",
-    )
-    application.state.security_config = security
-    application.state.identity = identities
-    application.state.registry = workspaces
-    application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    workspaces = registry
+
+    def close_owned_resources() -> None:
+        try:
+            if registry is None and workspaces is not None:
+                workspaces.close()
+        finally:
+            if identity is None and registry is None and identities is not None:
+                identities.close()
+
+    try:
+        if workspaces is None and identities is not None:
+            workspaces = WorkspaceRegistry(security, identities)
+    except BaseException:
+        # No ASGI lifespan exists yet. Release the maintenance lease even if a
+        # caller retains the startup exception and its frame-local resources.
+        close_owned_resources()
+        raise
+
+    @asynccontextmanager
+    async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            # Factory-owned resources hold the deployment's maintenance guard
+            # throughout service lifetime. Injected resources remain caller-owned.
+            close_owned_resources()
+
+    try:
+        application = FastAPI(
+            title="BrowserOps CRM Operations Workbench",
+            version="0.3.0",
+            description="Workspace-scoped operations with revocable sessions and role checks.",
+            lifespan=lifespan,
+        )
+        application.state.security_config = security
+        application.state.identity = identities
+        application.state.registry = workspaces
+        application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    except BaseException:
+        close_owned_resources()
+        raise
 
     @application.middleware("http")
     async def response_policy(request: Request, call_next):
@@ -266,6 +296,12 @@ def create_app(
 
     @application.exception_handler(EvidenceStoreError)
     async def invalid_evidence(_request: Request, exception: EvidenceStoreError):
+        return JSONResponse(
+            status_code=exception.status_code, content={"detail": exception.code}
+        )
+
+    @application.exception_handler(OperationalError)
+    async def unavailable_operations(_request: Request, exception: OperationalError):
         return JSONResponse(
             status_code=exception.status_code, content={"detail": exception.code}
         )
@@ -439,6 +475,32 @@ def create_app(
             raise HTTPException(status_code=403, detail="secure_evidence_required")
         return EvidenceService(auth.context, identities)
 
+    def operations_authority(request: Request) -> Authority:
+        try:
+            return require("audit.read")(request)
+        except sqlite3.Error:
+            raise OperationalError("operations_identity_unavailable") from None
+        except RuntimeError:
+            if not getattr(request.state, "workspace_id", None):
+                raise
+            # Cold registry opens can reject a newer/inconsistent queue or
+            # approval schema before producing an Authority. Keep that storage
+            # failure inside monitoring's stable availability boundary.
+            raise OperationalError("operations_workspace_unavailable") from None
+        except HTTPException as exception:
+            if exception.status_code == 404 and getattr(request.state, "workspace_id", None):
+                # The authorized workspace is known, but its provisioned DB or
+                # binding could not be opened. Unknown workspaces remain 404.
+                raise OperationalError("operations_workspace_unavailable") from None
+            raise
+
+    def operational_snapshot(auth: Authority) -> dict[str, object]:
+        if auth.context is None or identities is None or auth.session_token is None:
+            raise HTTPException(status_code=403, detail="secure_monitoring_required")
+        return MonitoringService(auth.context, identities).snapshot(
+            actor_id=auth.user_id, session_token=auth.session_token,
+        )
+
     def reviewed_digest(decision: ApprovalDecision) -> str:
         if decision.payload_sha256 is None:
             raise HTTPException(status_code=422, detail="payload_sha256 is required")
@@ -471,6 +533,28 @@ def create_app(
     @application.get("/api/health")
     def api_health() -> dict[str, str]:
         return {"status": "ok", "service": "browserops-demo-api"}
+
+    @application.get("/api/ops/status")
+    def operations_status(
+        auth: Annotated[Authority, Depends(operations_authority)],
+    ) -> dict[str, object]:
+        return operational_snapshot(auth)
+
+    @application.get("/api/ops/ready")
+    def operations_ready(
+        auth: Annotated[Authority, Depends(operations_authority)],
+    ) -> JSONResponse:
+        snapshot = operational_snapshot(auth)
+        return JSONResponse(status_code=200 if snapshot["ready"] else 503, content=snapshot)
+
+    @application.get("/api/ops/metrics")
+    def operations_metrics(
+        auth: Annotated[Authority, Depends(operations_authority)],
+    ) -> Response:
+        return Response(
+            content=prometheus_metrics(operational_snapshot(auth)),
+            media_type="text/plain; version=0.0.4",
+        )
 
     @application.get("/api/auth/session")
     def auth_session(request: Request) -> dict[str, object]:

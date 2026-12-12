@@ -38,7 +38,7 @@ def test_cli_defaults_to_no_external_provider() -> None:
 def test_evaluation_cli_defaults_to_versioned_public_suite_without_repetition_surprise() -> None:
     args = parser().parse_args(["eval"])
     assert args.provider == "fixture"
-    assert args.suite == Path("evals/opsbench/tasks.readonly.v2.json")
+    assert args.suite.resolve() == Path("evals/opsbench/tasks.readonly.v2.json").resolve()
     assert args.repetitions == 1
     assert args.order_seed == 0
 

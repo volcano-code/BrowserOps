@@ -79,7 +79,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round12-evidence
+          name: browserops-round13-evidence
           path: |
             artifacts/pytest.xml
             artifacts/workbench-*.png
@@ -135,11 +135,109 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browserops-round12-runtime
+          name: browserops-round13-runtime
           path: |
             artifacts/runtime-benchmark/report.json
             artifacts/runtime-benchmark/report.md
             artifacts/runtime-benchmark/samples.jsonl
             artifacts/runtime-benchmark/evidence/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  installed_release:
+    name: Python 3.12 · installed systemd release and recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BROWSEROPS_RELEASE_FIXTURE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - name: Install host Python and rootless isolation profile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3.12-venv bubblewrap apparmor-profiles apparmor-utils
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          dpkg-query --show bubblewrap apparmor apparmor-profiles systemd
+          sha256sum /etc/apparmor.d/bwrap-userns-restrict
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+      - name: Build candidate wheel and export locked runtime dependencies
+        id: build_candidate
+        run: bash scripts/check_release_build.sh artifacts/release/package
+      - name: Install the wheel on a fresh service account
+        run: |
+          test ! -e /opt/browserops
+          test ! -e /var/lib/browserops
+          sudo useradd --system --user-group --home-dir /var/lib/browserops --shell /usr/sbin/nologin browserops
+          sudo install -d -o "$USER" -g "$(id -gn)" -m 0755 /opt/browserops
+          sudo install -d -o root -g browserops -m 0750 /etc/browserops
+          sudo install -d -o browserops -g browserops -m 0700 /var/lib/browserops
+          /usr/bin/python3.12 -m venv /opt/browserops/venv
+          uv pip install --python /opt/browserops/venv/bin/python --require-hashes -r artifacts/release/package/runtime-requirements.txt
+          # pip records the local wheel SHA-256 in direct_url.json for the deployment check.
+          /opt/browserops/venv/bin/python -I -m pip install --no-index --no-deps artifacts/release/package/*.whl
+          PLAYWRIGHT_BROWSERS_PATH=/opt/browserops/browsers /opt/browserops/venv/bin/python -m playwright install --with-deps chromium
+          sudo chown -R root:root /opt/browserops
+      - name: Install and verify shipped service units
+        run: |
+          sudo install -m 0644 deploy/systemd/browserops-api.service /etc/systemd/system/browserops-api.service
+          sudo install -m 0644 deploy/systemd/browserops-worker@.service /etc/systemd/system/browserops-worker@.service
+          sudo systemd-analyze verify /etc/systemd/system/browserops-api.service /etc/systemd/system/browserops-worker@.service
+          sudo systemctl daemon-reload
+      - name: Exercise installed services, monitoring, offline backup and fresh restore
+        run: |
+          wheel_path="$(realpath artifacts/release/package/*.whl)"
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" BROWSEROPS_RELEASE_FIXTURE=1 \
+            /opt/browserops/venv/bin/python -I "$GITHUB_WORKSPACE/scripts/check_release_deployment.py" \
+            --output "$GITHUB_WORKSPACE/artifacts/release/acceptance" --wheel "$wheel_path"
+      - name: Run the packaged default public suite outside the source checkout
+        run: |
+          sudo -u browserops env PLAYWRIGHT_BROWSERS_PATH=/opt/browserops/browsers \
+            /opt/browserops/venv/bin/python -I -c \
+            'import os; os.chdir("/var/lib/browserops"); from browserops_agent.__main__ import main; raise SystemExit(main(["eval", "--provider", "fixture", "--output", "/var/lib/browserops/package-evaluation"]))'
+          sudo install -m 0644 /var/lib/browserops/package-evaluation/report.json artifacts/release/acceptance/package-evaluation.json
+          sudo install -m 0644 /var/lib/browserops/package-evaluation/manifest.json artifacts/release/acceptance/package-evaluation-manifest.json
+          sudo rm -rf /var/lib/browserops/package-evaluation
+      - name: Diagnose failed service acceptance
+        if: failure()
+        run: |
+          sudo systemctl status browserops-api.service browserops-worker@operations.service --no-pager || true
+          sudo journalctl -u browserops-api.service -u browserops-worker@operations.service --no-pager -n 160 || true
+      - name: Stop fixture services
+        if: always()
+        run: sudo systemctl stop browserops-worker@operations.service browserops-api.service || true
+      - name: Preserve candidate package
+        uses: actions/upload-artifact@v4
+        if: always() && steps.build_candidate.outcome == 'success'
+        with:
+          name: browserops-round13-package
+          path: artifacts/release/package/**
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Preserve allowlisted deployment acceptance evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browserops-round13-release
+          path: |
+            artifacts/release/acceptance/report.json
+            artifacts/release/acceptance/installed-manifest.json
+            artifacts/release/acceptance/ready-status.json
+            artifacts/release/acceptance/stale-status.json
+            artifacts/release/acceptance/ready-metrics.prom
+            artifacts/release/acceptance/before-restore.zip
+            artifacts/release/acceptance/after-restore.zip
+            artifacts/release/acceptance/post-restore-task.zip
+            artifacts/release/acceptance/package-evaluation.json
+            artifacts/release/acceptance/package-evaluation-manifest.json
           if-no-files-found: warn
           retention-days: 7

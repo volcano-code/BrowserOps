@@ -726,7 +726,48 @@ def process_one_run(
     )
 
 
+async def _watch_presence(
+    context: WorkspaceContext,
+    instance_id: str,
+    interval: float,
+    finished: asyncio.Event,
+    stop: asyncio.Event,
+) -> bool:
+    """Refresh process presence while idle, executing, or sealing evidence.
+
+    This task does not renew task leases or authorize business reads. A failed
+    presence write stops this supervisor through its existing bounded shutdown
+    path; a hard kill naturally leaves an expired registration.
+    """
+    while not finished.is_set():
+        try:
+            await asyncio.wait_for(finished.wait(), timeout=interval)
+        except TimeoutError:
+            try:
+                changed = await asyncio.to_thread(
+                    context.store.heartbeat_worker_presence,
+                    instance_id=instance_id,
+                    workspace_id=context.id,
+                    data_binding=context.data_binding,
+                )
+                if not changed:
+                    raise ValueError("worker presence registration is unavailable")
+            except Exception:
+                print(
+                    json.dumps({"error_code": "worker_presence_unavailable"}),
+                    file=sys.stderr, flush=True,
+                )
+                stop.set()
+                return True
+    return False
+
+
 async def _serve(args: argparse.Namespace) -> int:
+    from browserops_demo.identity import IdentityStore
+    from browserops_demo.monitoring import presence_interval_from_env
+    from browserops_demo.security import SecurityConfig
+    from browserops_demo.workspaces import WorkspaceRegistry
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -734,35 +775,97 @@ async def _serve(args: argparse.Namespace) -> int:
             loop.add_signal_handler(signum, stop.set)
     settings = WorkerSettings.from_env()
     worker_id = args.worker_id or f"worker-{uuid.uuid4().hex}"
-    while not stop.is_set():
-        result = await process_one_run_async(
-            args.output_root,
-            args.run_id,
-            worker_id=worker_id,
-            settings=settings,
-            stop=stop,
-            workspace_id=args.workspace,
-        )
-        if result is not None or not args.loop:
-            print(json.dumps(result or {"status": "queue_empty"}, ensure_ascii=False), flush=True)
-        if not args.loop:
-            return (
-                0
-                if result is None
-                or result["status"]
-                in {
-                    "verified",
-                    "completed_unverified",
-                    "cancelled",
-                }
-                else 1
+    config = SecurityConfig.from_env()
+    identity = None
+    registry = None
+    context = None
+    instance_id = uuid.uuid4().hex
+    registered = False
+    presence_finished = asyncio.Event()
+    presence_task: asyncio.Task[bool] | None = None
+    presence_failed = False
+    exit_code = 0
+    try:
+        if config.mode == "secure":
+            if not args.workspace:
+                raise ValueError("secure workers require --workspace")
+            interval = presence_interval_from_env()
+            identity = IdentityStore(config.identity_path)
+            registry = WorkspaceRegistry(config, identity)
+            context = registry.get(args.workspace)
+            if (
+                args.output_root is not None
+                and Path(args.output_root).resolve() != context.artifact_root
+            ):
+                raise ValueError("secure artifacts must remain in the workspace directory")
+            await asyncio.to_thread(
+                context.store.register_worker_presence,
+                instance_id=instance_id, worker_id=worker_id,
+                workspace_id=context.id, data_binding=context.data_binding,
+                ttl_seconds=3 * interval,
             )
-        if result is None:
+            registered = True
+            presence_task = asyncio.create_task(
+                _watch_presence(context, instance_id, interval, presence_finished, stop)
+            )
+        while not stop.is_set():
+            result = await process_one_run_async(
+                args.output_root,
+                args.run_id,
+                worker_id=worker_id,
+                settings=settings,
+                stop=stop,
+                workspace_id=args.workspace,
+                registry=registry,
+                identity=identity,
+            )
+            if result is not None or not args.loop:
+                print(
+                    json.dumps(result or {"status": "queue_empty"}, ensure_ascii=False), flush=True
+                )
+            if not args.loop:
+                exit_code = (
+                    0 if result is None or result["status"] in {
+                        "verified", "completed_unverified", "cancelled",
+                    } else 1
+                )
+                break
+            if result is None:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=settings.poll_seconds)
+                except TimeoutError:
+                    pass
+    finally:
+        presence_finished.set()
+        try:
+            if presence_task is not None:
+                presence_failed = await presence_task
+            if registered and context is not None:
+                try:
+                    stopped = await asyncio.to_thread(
+                        context.store.stop_worker_presence,
+                        instance_id=instance_id,
+                        workspace_id=context.id,
+                        data_binding=context.data_binding,
+                    )
+                    if not stopped:
+                        raise ValueError("worker presence registration is unavailable")
+                except Exception:
+                    presence_failed = True
+                    print(
+                        json.dumps({"error_code": "worker_presence_shutdown_unavailable"}),
+                        file=sys.stderr, flush=True,
+                    )
+        finally:
+            # The maintenance guard must cover idle polling as well as attempts.
+            # Close the shared registry only after the heartbeat task has drained.
             try:
-                await asyncio.wait_for(stop.wait(), timeout=settings.poll_seconds)
-            except TimeoutError:
-                pass
-    return 0
+                if registry is not None:
+                    registry.close()
+            finally:
+                if identity is not None:
+                    identity.close()
+    return 2 if presence_failed else exit_code
 
 
 def add_worker_arguments(parser: argparse.ArgumentParser) -> None:

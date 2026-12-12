@@ -27,7 +27,13 @@ from browserops_browser.sandbox import BrowserIsolationUnavailable
 
 from .contracts import AgentTask, RunLimits
 from .fixture import FixtureGateway
-from .gateway import GatewayConfig, GatewayError, ModelGateway, OpenAICompatibleGateway
+from .gateway import (
+    GatewayConfig,
+    GatewayError,
+    ModelGateway,
+    OpenAICompatibleGateway,
+    without_model_api_key,
+)
 from .grader import DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
 from .tools import ReadOnlyToolRegistry
@@ -159,19 +165,20 @@ async def _execute(run: dict[str, Any], artifact_dir: Path, database_path: str) 
         timeout_seconds=float(os.getenv("BROWSEROPS_AGENT_TIMEOUT_SECONDS", "90")),
     )
     gateway = _gateway(run["provider"])
-    async with ControlledBrowserSession(
-        {origin},
-        artifact_dir,
-        origin_headers=origin_headers,
-        isolation="bubblewrap" if security else "none",
-        protected_paths=[database_path, *(security or {}).get("protected_paths", [])],
-    ) as session:
-        result = await ReadOnlyAgent(gateway, limits).run(
-            task,
-            ReadOnlyToolRegistry(session, origin),
-            artifact_dir=artifact_dir,
-            grader=DemoReadOnlyGrader(database_path),
-        )
+    with without_model_api_key():
+        async with ControlledBrowserSession(
+            {origin},
+            artifact_dir,
+            origin_headers=origin_headers,
+            isolation="bubblewrap" if security else "none",
+            protected_paths=[database_path, *(security or {}).get("protected_paths", [])],
+        ) as session:
+            result = await ReadOnlyAgent(gateway, limits).run(
+                task,
+                ReadOnlyToolRegistry(session, origin),
+                artifact_dir=artifact_dir,
+                grader=DemoReadOnlyGrader(database_path),
+            )
     return result.to_dict()
 
 

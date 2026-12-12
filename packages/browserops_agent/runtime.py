@@ -15,7 +15,7 @@ from .acceptance import acceptance_contract_id, acceptance_contract_sha256
 from .completion import completion_error
 from .context import ContextLimitExceeded, build_request
 from .contracts import AgentAnswer, AgentDecision, AgentTask, Finish, RunLimits, ToolAction
-from .gateway import GatewayError, ModelGateway, ModelUsage
+from .gateway import GatewayError, ModelGateway, ModelUsage, OpenAICompatibleGateway
 from .grader import DemoReadOnlyGrader, GradeResult
 from .tools import ReadOnlyToolRegistry, ToolExecutionError
 from .trace import RunJournal, write_json
@@ -102,6 +102,8 @@ class ReadOnlyAgent:
                     if remaining < 128:
                         status = "token_limit"
                         break
+                    if isinstance(self.gateway, OpenAICompatibleGateway):
+                        remaining = min(remaining, self.gateway.config.max_output_tokens)
                     request = build_request(
                         task, observations, self.limits, remaining_output_tokens=remaining
                     )

@@ -15,7 +15,13 @@ from .contracts import AgentTask, CustomerSegmentGoal, RunLimits
 from .demo import DemoSandbox
 from .evaluation import evaluate, load_suite, validate_evaluation_config
 from .fixture import FixtureGateway
-from .gateway import GatewayConfig, GatewayError, ModelGateway, OpenAICompatibleGateway
+from .gateway import (
+    GatewayConfig,
+    GatewayError,
+    ModelGateway,
+    OpenAICompatibleGateway,
+    without_model_api_key,
+)
 from .grader import DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
 from .tools import ReadOnlyToolRegistry
@@ -164,27 +170,29 @@ def main(argv: list[str] | None = None) -> int:
         gateway = _gateway(args.provider)
         output = args.output or Path("artifacts") / f"{args.command}-{uuid.uuid4().hex[:12]}"
         output.mkdir(parents=True, exist_ok=False)
-        if args.command == "run":
-            return asyncio.run(_run_one(
-                _task(args.task), args.origin, output, gateway, args.database, limits
-            ))
-        with DemoSandbox(
-            output / "demo-server",
-            dataset_id=suite.dataset_id if suite is not None else "crm-baseline-v1",
-        ) as sandbox:
-            if args.command == "demo":
+        with without_model_api_key():
+            if args.command == "run":
                 return asyncio.run(_run_one(
-                    _task(args.task), sandbox.origin, output, gateway, sandbox.database_path, limits
+                    _task(args.task), args.origin, output, gateway, args.database, limits
                 ))
-            assert suite is not None
-            report = asyncio.run(evaluate(
-                suite, gateway, provider=args.provider, origin=sandbox.origin,
-                database_path=sandbox.database_path, output=output, limits=limits,
-                repetitions=args.repetitions, order_seed=args.order_seed,
-            ))
-            summary = {key: value for key, value in report.items() if key != "runs"}
-            print(json.dumps(summary, indent=2))
-            return 0 if report["status"] == "passed" else 1
+            with DemoSandbox(
+                output / "demo-server",
+                dataset_id=suite.dataset_id if suite is not None else "crm-baseline-v1",
+            ) as sandbox:
+                if args.command == "demo":
+                    return asyncio.run(_run_one(
+                        _task(args.task), sandbox.origin, output, gateway,
+                        sandbox.database_path, limits,
+                    ))
+                assert suite is not None
+                report = asyncio.run(evaluate(
+                    suite, gateway, provider=args.provider, origin=sandbox.origin,
+                    database_path=sandbox.database_path, output=output, limits=limits,
+                    repetitions=args.repetitions, order_seed=args.order_seed,
+                ))
+                summary = {key: value for key, value in report.items() if key != "runs"}
+                print(json.dumps(summary, indent=2))
+                return 0 if report["status"] == "passed" else 1
     except GatewayError as exc:
         print(f"Model gateway configuration/request failed: {exc.code}", file=sys.stderr)
         return 2

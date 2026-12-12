@@ -12,12 +12,29 @@ import ipaddress
 import json
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 import httpx
+
+
+@contextmanager
+def without_model_api_key() -> Iterator[None]:
+    """Hide the key after gateway setup, before Playwright starts its driver.
+
+    Environment changes are process-wide. Use only in a dedicated CLI process
+    or a single worker attempt, never in a concurrent server or supervisor.
+    """
+    name = "BROWSEROPS_MODEL_API_KEY"
+    value = os.environ.pop(name, None)
+    try:
+        yield
+    finally:
+        if value is not None:
+            os.environ[name] = value
 
 
 class GatewayError(RuntimeError):

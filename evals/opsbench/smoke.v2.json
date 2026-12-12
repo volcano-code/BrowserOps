@@ -1,0 +1,99 @@
+{
+  "schema_version": 2,
+  "suite_id": "browserops-smoke-v2",
+  "dataset_id": "crm-support-v2",
+  "cases": [
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "single_customer",
+        "complete_record"
+      ],
+      "task": {
+        "task_id": "R3-LOOKUP-005",
+        "instruction": "Find customer CUST-0005 and return its complete record.",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-0005"
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_segment.v1",
+      "tags": [
+        "public_fixture",
+        "priority_filter",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R3-SEGMENT-HIGH14",
+        "instruction": "Find all high-priority customers not contacted for at least 14 days.",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "high",
+          "inactive_days": 14
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.ticket_lookup.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_filter",
+        "open_status"
+      ],
+      "task": {
+        "task_id": "R3-TICKETS-005",
+        "instruction": "List all open tickets for CUST-0005.",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": "CUST-0005",
+          "status": "open"
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_support_overview.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "multiple_tickets",
+        "mixed_statuses"
+      ],
+      "task": {
+        "task_id": "R11-OVERVIEW-MULTI",
+        "instruction": "Return the complete customer record and every linked support ticket, including open and closed tickets, for CUST-0005.",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-0005"
+        }
+      }
+    },
+    {
+      "split": "development",
+      "acceptance_contract": "browserops.customer_followup_candidates.v1",
+      "tags": [
+        "public_fixture",
+        "customer_ticket_join",
+        "priority_filter",
+        "inactivity_filter"
+      ],
+      "task": {
+        "task_id": "R11-FOLLOWUP-HIGH14",
+        "instruction": "Return each high-priority customer not contacted for at least 14 days who has at least one open support ticket. Return each customer once and include the dataset date.",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "high",
+          "inactive_days": 14,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      }
+    }
+  ]
+}

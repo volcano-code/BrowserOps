@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 
 from browserops_agent.contracts import (
@@ -18,7 +19,14 @@ from browserops_agent.contracts import (
     TicketLookupGoal,
     ToolAction,
 )
-from browserops_agent.gateway import GatewayError, ModelReply, ModelRequest, ModelUsage
+from browserops_agent.gateway import (
+    GatewayConfig,
+    GatewayError,
+    ModelReply,
+    ModelRequest,
+    ModelUsage,
+    OpenAICompatibleGateway,
+)
 from browserops_agent.grader import DemoReadOnlyGrader
 from browserops_agent.runtime import ReadOnlyAgent
 from browserops_agent.tools import ToolExecutionError
@@ -346,6 +354,33 @@ async def test_no_grader_or_usage_is_reported_as_unknown_not_verified_or_free(
     assert result.grade is None
     assert not result.usage_complete
     assert result.input_tokens is result.output_tokens is result.cost_usd is None
+
+
+@pytest.mark.parametrize(("cap", "remaining", "expected"), [
+    (64, 50_000, 64), (512, 50_000, 512), (20_000, 50_000, 8192), (512, 128, 128),
+])
+async def test_agent_respects_compatible_output_cap_and_remaining_tokens(
+    tmp_path: Path, cap: int, remaining: int, expected: int,
+) -> None:
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content)["max_completion_tokens"])
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+        })
+
+    config = GatewayConfig.from_env({
+        "BROWSEROPS_MODEL_BASE_URL": "http://127.0.0.1:9/v1",
+        "BROWSEROPS_MODEL_NAME": "offline",
+        "BROWSEROPS_MODEL_MAX_OUTPUT_TOKENS": str(cap),
+    })
+    gateway = OpenAICompatibleGateway(config, transport=httpx.MockTransport(respond))
+    result = await ReadOnlyAgent(gateway, RunLimits(max_reported_tokens=remaining)).run(
+        lookup_task(), FakeTools(), artifact_dir=tmp_path / "run"
+    )
+    assert requests == [expected]
+    assert result.status == "invalid_response"
 
 
 async def test_reported_token_overrun_stops_before_a_tool_call(tmp_path: Path) -> None:

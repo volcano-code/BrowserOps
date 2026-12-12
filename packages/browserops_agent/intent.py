@@ -9,7 +9,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, PrivateAttr, StringConstraints, model_validator
 
 from .contact_days import contact_bound
-from .contracts import Goal, StrictModel
+from .contracts import CustomerFollowupCandidatesGoal, CustomerSegmentGoal, Goal, StrictModel
 from .gateway import (
     ModelGateway,
     ModelReply,
@@ -181,7 +181,7 @@ async def request_intent(
             )
             decision._guard_reason = "unbound_customer"
     goal = decision.goal
-    if goal is not None and goal.kind in ("customer_segment", "customer_followup_candidates"):
+    if isinstance(goal, (CustomerSegmentGoal, CustomerFollowupCandidatesGoal)):
         bound = contact_bound("。".join(data.values()))
         if bound == "unsupported":
             decision = IntentDecision(

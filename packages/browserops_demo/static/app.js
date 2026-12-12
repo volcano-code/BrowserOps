@@ -94,6 +94,8 @@ function clearWorkspace() {
   $("#approval-nav-count").textContent = "0";
   $("#agent-detail").hidden = true;
   $("#notice").hidden = true;
+  clearIntent();
+  $("#intent-form").hidden = true;
   $("#agent-task-form").reset();
   $("#proposal-form").reset();
   $("#customer-search").value = "";
@@ -553,6 +555,9 @@ function loadAgentRuns() {
     renderAgentRuns(data.items);
     const modelOption = $('#agent-provider option[value="compatible"]');
     modelOption.disabled = !(data.allowed_providers || []).includes("compatible");
+    $("#intent-form").hidden = !data.intent_enabled || !can("agent.submit");
+    $('#intent-provider option[value="compatible"]').disabled = modelOption.disabled;
+    if (modelOption.disabled && $("#intent-provider").value === "compatible") clearIntent();
     if (modelOption.disabled && $("#agent-provider").value === "compatible") {
       $("#agent-provider").value = "fixture";
     }
@@ -745,6 +750,111 @@ async function cancelAgentTask(runId) {
       agentView.listHtml = null;
       agentView.detailHtml = null;
       await loadAgentRuns().catch(reportError);
+    }
+  }
+}
+
+const intentView = { preview: null, busy: false };
+
+function clearIntent() {
+  intentView.preview = null;
+  intentView.busy = false;
+  $("#intent-form").reset();
+  $("#intent-result").textContent = "";
+  updateIntentControls();
+}
+
+function updateIntentControls() {
+  const { preview, busy } = intentView;
+  const question = preview?.action === "clarify" && Boolean(preview.preview_id);
+  const ready = preview?.action === "execute" && Boolean(preview.preview_id);
+  $("#intent-instruction").readOnly = busy || Boolean(preview);
+  $("#intent-provider").disabled = busy || Boolean(preview);
+  $("#intent-answer").hidden = !question;
+  $("#intent-reply").disabled = busy || !question;
+  $("#intent-parse").hidden = Boolean(preview) && !question;
+  $("#intent-parse").disabled = busy;
+  $("#intent-parse").textContent = busy ? "解析中…" : question ? "补充并预览" : "预览条件";
+  $("#intent-confirm").hidden = !ready;
+  $("#intent-confirm").disabled = busy || !ready;
+  $("#intent-clear").disabled = busy;
+}
+
+// Render every validated filter, including unrestricted fields. Model text is
+// never HTML and never controls whether the confirmation button is enabled.
+function describeIntent(goal) {
+  const id = goal.customer_id || "全部客户";
+  const priority = { high: "高", medium: "中", low: "低" }[goal.priority] || "不限";
+  const inactive = goal.inactive_days == null ? "联系时间不限" : `至少 ${goal.inactive_days} 天未联系`;
+  const status = { open: "未结", closed: "已结" }[goal.status] || "全部状态";
+  const segment = `客户优先级${priority} · ${inactive}`;
+  const tickets = goal.high_priority_only ? "高优先级未结工单" : "未结工单";
+  switch (goal.kind) {
+    case "customer_lookup": return `客户资料 · ${id}`;
+    case "customer_segment": return `客户列表 · ${segment}`;
+    case "ticket_lookup": return `工单列表 · ${id} · ${status}`;
+    case "customer_support_overview": return `客户资料及全部工单 · ${id}`;
+    case "customer_followup_candidates":
+      return `待跟进客户名单 · ${segment} · 至少 ${goal.min_open_tickets} 张${tickets}`;
+    default: throw new Error("无法显示条件，请使用下方表单。");
+  }
+}
+
+async function previewIntent(event) {
+  event.preventDefault();
+  if (!can("agent.submit") || intentView.busy || $("#intent-form").hidden) return;
+  const generation = session.generation;
+  const previous = intentView.preview;
+  if (previous && (previous.action !== "clarify" || !previous.preview_id)) return;
+  const body = previous
+    ? { preview_id: previous.preview_id, clarification: $("#intent-reply").value.trim() }
+    : { instruction: $("#intent-instruction").value.trim(), provider: $("#intent-provider").value };
+  intentView.busy = true;
+  updateIntentControls();
+  try {
+    const preview = await api(`/api/agent/intents/${previous ? "clarify" : "preview"}`, {
+      method: "POST", body: JSON.stringify(body)
+    });
+    const summary = preview.action === "execute" ? describeIntent(preview.goal)
+      : preview.message + (preview.use_form ? " 请使用下方表单选择条件。" : "");
+    $("#intent-result").textContent = summary;
+    intentView.preview = preview;
+  } catch (error) {
+    if (!currentScope(generation)) return;
+    if (previous) clearIntent();
+    $("#intent-result").textContent = error.message;
+  } finally {
+    if (currentScope(generation)) {
+      intentView.busy = false;
+      updateIntentControls();
+      if (!$("#intent-answer").hidden) $("#intent-reply").focus();
+    }
+  }
+}
+
+async function confirmIntent() {
+  const preview = intentView.preview;
+  if (!can("agent.submit") || intentView.busy || $("#intent-form").hidden ||
+      preview?.action !== "execute" || !preview.preview_id) return;
+  const generation = session.generation;
+  intentView.busy = true;
+  updateIntentControls();
+  try {
+    const result = await api("/api/agent/intents/confirm", {
+      method: "POST", body: JSON.stringify({ preview_id: preview.preview_id })
+    });
+    clearIntent();
+    notice(`只读查询已入队 · ${result.run.id}`);
+    if (agentView.refresh) await agentView.refresh.catch(() => {});
+    if (currentScope(generation)) await loadAgentRuns();
+  } catch (error) {
+    if (!currentScope(generation)) return;
+    if ([403, 404].includes(error.status)) clearIntent();
+    reportError(error);
+  } finally {
+    if (currentScope(generation)) {
+      intentView.busy = false;
+      updateIntentControls();
     }
   }
 }
@@ -1098,6 +1208,9 @@ document.addEventListener("click", (event) => {
   if (target.dataset.memberRemove) updateMember(target.dataset.memberRemove, true);
 });
 $("#proposal-form").addEventListener("submit", submitProposal);
+$("#intent-form").addEventListener("submit", previewIntent);
+$("#intent-confirm").addEventListener("click", confirmIntent);
+$("#intent-clear").addEventListener("click", clearIntent);
 $("#agent-task-form").addEventListener("submit", submitAgentTask);
 $("#agent-task-kind").addEventListener("change", () => updateAgentGoalFields());
 document.querySelectorAll(".agent-fields input, .agent-fields select").forEach((input) => {

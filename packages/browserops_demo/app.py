@@ -30,6 +30,12 @@ from .identity import (
     RateLimitError,
     SessionGrant,
 )
+from .intent_workbench import (
+    IntentClarification,
+    IntentConfirmation,
+    IntentPreview,
+    IntentWorkbench,
+)
 from .monitoring import MonitoringService, prometheus_metrics
 from .operation_service import ApprovedOperationService
 from .operational_store import OperationalError
@@ -710,6 +716,33 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"run": _public_agent_run(record), "created": created}
 
+    intents = IntentWorkbench(identities)
+
+    @application.post("/api/agent/intents/preview")
+    def preview_intent(
+        payload: IntentPreview,
+        auth: Annotated[Authority, Depends(require("agent.submit"))],
+    ) -> dict[str, object]:
+        return intents.preview(auth, payload, _allowed_agent_providers())
+
+    @application.post("/api/agent/intents/clarify")
+    def clarify_intent(
+        payload: IntentClarification,
+        auth: Annotated[Authority, Depends(require("agent.submit"))],
+    ) -> dict[str, object]:
+        return intents.preview(auth, payload, _allowed_agent_providers())
+
+    @application.post("/api/agent/intents/confirm", status_code=202)
+    def confirm_intent(
+        payload: IntentConfirmation,
+        auth: Annotated[Authority, Depends(require("agent.submit"))],
+    ) -> dict[str, object]:
+        with intents.confirmation(auth, payload.preview_id) as (task, provider):
+            return enqueue_agent_run(
+                AgentRunSubmission(task=task, provider=provider), auth,
+                idempotency_key=f"intent-{payload.preview_id}",
+            )
+
     @application.get("/api/agent/runs")
     def list_agent_runs(
         auth: Annotated[Authority, Depends(require("read"))],
@@ -720,6 +753,7 @@ def create_app(
             "items": [_public_agent_run(record) for record in records],
             "count": len(records),
             "allowed_providers": _allowed_agent_providers(),
+            "intent_enabled": intents.enabled(auth),
         }
 
     @application.get("/api/agent/runs/{run_id}")

@@ -132,6 +132,31 @@
             <div><h2>Read-only Agent tasks</h2><p>Query customers and support tickets. Track progress, cancel tasks, and review verified results.</p></div>
             <button class="button button-secondary" id="refresh-agent-runs">↻ Refresh runs</button>
           </div>
+          <form id="intent-form" class="panel" lang="zh-CN" hidden>
+            <div class="intent-heading">
+              <h3>用中文描述查询</h3>
+              <span>仅限读取 · 确认后入队</span>
+            </div>
+            <label>想查什么？
+              <textarea id="intent-instruction" required maxlength="1500" rows="2" placeholder="例如，查一下 CUST-0005 的客户资料和全部工单"></textarea>
+            </label>
+            <p class="muted-copy">预览和补答会把输入发给已配置的模型，可能产生费用。请勿填写密钥或敏感信息。</p>
+            <output id="intent-result" aria-live="polite"></output>
+            <label id="intent-answer" hidden>补充说明（限一次）
+              <input id="intent-reply" required disabled maxlength="1500" />
+            </label>
+            <div class="intent-actions">
+              <label>查询执行方式
+                <select id="intent-provider">
+                  <option value="fixture">固定流程</option>
+                  <option value="compatible" disabled>已配置模型（可能计费）</option>
+                </select>
+              </label>
+              <button type="submit" class="button button-secondary" id="intent-parse">预览条件</button>
+              <button type="button" class="button button-primary" id="intent-confirm" hidden>确认只读查询</button>
+              <button type="button" class="button button-quiet" id="intent-clear">重新输入</button>
+            </div>
+          </form>
           <div class="two-column agent-task-layout">
             <form id="agent-task-form" class="panel agent-task-form">
               <div><h3>New Agent task</h3><p class="muted-copy">Choose what to find and add any context. Tasks can read records; they cannot change customer data.</p></div>

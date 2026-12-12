@@ -102,7 +102,7 @@ def scoped_reads(goal: Goal) -> tuple[_Query, ...]:
     return customers, FindTickets(name="support.find_tickets", customer_id=None, status="open")
 
 
-def check_scope(action: ToolAction, goal: Goal) -> None:
+def check_scope(action: ToolAction | Finish, goal: Goal) -> None:
     if not isinstance(action, Finish) and action not in scoped_reads(goal):
         raise SelectionError("selection_scope_mismatch")
 

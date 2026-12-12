@@ -65,7 +65,11 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 在 message 提出一个具体问题，missing_fields 列出缺失字段名，不要对明确条件重复询问。
 核对边界：“超过八整天未联系，排除第八天”是合法下限，execute，inactive_days=9；
 “只要第八天”才是精确匹配，unsupported。除 clarify 外，missing_fields 永远是 []。
-例如超过五周用 36 天，刚满五周不算。仅按客户级别分组且不论何时联系，inactive_days=null。
+工单可有可无、无需考虑有无工单，表示没有工单条件，使用 customer_segment。
+例如“超过五周未联系的中等级客户，工单可有可无”是
+{"kind":"customer_segment","priority":"medium","inactive_days":36}，严格超过先乘七再加一。
+仅按客户级别分组且不论何时联系，inactive_days=null。
+“今天联系过也包括”表示不限制联系时间，不是精确匹配，仍允许查询。
 需要先确认优先级的对象时，clarify，missing_fields=["priority"]。
 /no_think"""
 

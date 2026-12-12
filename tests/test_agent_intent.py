@@ -243,4 +243,5 @@ async def test_prompt_separates_absent_segment_bounds_from_strict_weeks():
     await parse_intent("找一组客户", gateway)
     prompt = gateway.requests[0].messages[0]["content"]
     assert "7×N+1" in prompt
+    assert "工单可有可无" in prompt and "今天联系过也包括" in prompt
     assert "customer_segment 不限时间用 null" in prompt

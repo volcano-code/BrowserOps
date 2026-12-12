@@ -436,3 +436,24 @@ async def test_evaluation_freezes_caller_owned_suite_lists_before_first_await(
     saved = json.loads((output / "suite.json").read_text())
     assert len(saved["cases"]) == 1 and saved["cases"][0]["tags"] == ["original"]
     assert list(report["tasks"]) == ["mutable-suite"]
+
+
+def test_observation_assembly_requires_an_explicit_finish_and_matching_mode(tmp_path):
+    evidence = _create_evidence(tmp_path, screenshot=False)
+
+    def choose(events):
+        events[0]["payload"]["decision_mode"] = "select"
+        events[-3]["payload"] = {"action": {"name": "finish"}}
+
+    evidence.rewrite(choose)
+    args = (evidence.directory, evidence.task, evidence.limits, evidence.result)
+    verify_evaluation_result(*args, decision_mode="select")
+    with pytest.raises(ValueError):
+        evidence.verify()
+
+    def smuggle_rows(events):
+        events[-3]["payload"]["action"]["answer"] = evidence.result["answer"]
+
+    evidence.rewrite(smuggle_rows)
+    with pytest.raises(ValueError):
+        verify_evaluation_result(*args, decision_mode="select")

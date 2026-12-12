@@ -18,6 +18,7 @@ from .context import ContextLimitExceeded, build_request
 from .contracts import AgentAnswer, AgentDecision, AgentTask, Finish, RunLimits, ToolAction
 from .gateway import GatewayError, ModelGateway, ModelUsage, OpenAICompatibleGateway
 from .grader import DemoReadOnlyGrader, GradeResult
+from .selection import SelectionError, build_selection_request, parse_selection
 from .tools import ReadOnlyToolRegistry, ToolExecutionError
 from .trace import RunJournal, write_json
 
@@ -64,8 +65,11 @@ def parse_decision(content: str) -> AgentDecision:
 class ReadOnlyAgent:
     def __init__(
         self, gateway: ModelGateway, limits: RunLimits | None = None,
-        budget: BatchBudget | None = None,
+        budget: BatchBudget | None = None, decision_mode: str = "direct",
     ) -> None:
+        if decision_mode not in ("direct", "select"):
+            raise ValueError("unsupported decision mode")
+        self.decision_mode = decision_mode
         self.budget = budget
         self.gateway = gateway
         self.limits = limits or RunLimits()
@@ -87,6 +91,7 @@ class ReadOnlyAgent:
             "acceptance_contract_sha256": acceptance_contract_sha256(task.goal),
             "limits": self.limits.model_dump(mode="json"),
             "verification_enabled": grader is not None,
+            **({"decision_mode": "select"} if self.decision_mode == "select" else {}),
         })
         observations: list[dict[str, object]] = []
         usages: list[ModelUsage] = []
@@ -109,7 +114,10 @@ class ReadOnlyAgent:
                         break
                     if isinstance(self.gateway, OpenAICompatibleGateway):
                         remaining = min(remaining, self.gateway.config.max_output_tokens)
-                    request = build_request(
+                    builder = (
+                        build_selection_request if self.decision_mode == "select" else build_request
+                    )
+                    request = builder(
                         task, observations, self.limits, remaining_output_tokens=remaining
                     )
                     if self.budget is not None:
@@ -129,8 +137,14 @@ class ReadOnlyAgent:
                     if reported_tokens > self.limits.max_reported_tokens:
                         status = "token_limit"
                         break
-                    decision = parse_decision(reply.content)
-                    journal.append("decision", decision.model_dump(mode="json"))
+                    if self.decision_mode == "select":
+                        decision = parse_selection(reply.content, task.goal, domain_reads)
+                        # Persist only the validated model choice. The verifier independently
+                        # rebuilds the final answer from the journal's observed rows.
+                        journal.append("decision", json.loads(reply.content))
+                    else:
+                        decision = parse_decision(reply.content)
+                        journal.append("decision", decision.model_dump(mode="json"))
                     action = decision.action
                     if isinstance(action, Finish):
                         error_code = completion_error(task.goal, action.answer, domain_reads)
@@ -172,6 +186,9 @@ class ReadOnlyAgent:
             status, error_code = "time_limit", "run_deadline_exceeded"
         except GatewayError as exc:
             status, error_code = "provider_error", exc.code
+        except SelectionError as exc:
+            error_code = exc.code
+            status = "invalid_response" if exc.code == "invalid_selection" else "invalid_completion"
         except ContextLimitExceeded:
             status, error_code = "context_limit", "context_budget_exceeded"
         except PermissionError:

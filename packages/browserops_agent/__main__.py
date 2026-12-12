@@ -93,6 +93,10 @@ def parser() -> argparse.ArgumentParser:
                 help="Repeat each public regression task 1–10 times (each run can call a model)",
             )
             command.add_argument(
+                "--decision-mode", choices=("direct", "select"), default="direct",
+                help="Select tools with a model and assemble complete rows from observations.",
+            )
+            command.add_argument(
                 "--batch-budget", nargs=4, type=int,
                 metavar=("REQUESTS", "TOKENS", "MICRO_USD", "INPUT_RESERVE"),
                 help="Compatible evaluations only. Requires both model token prices.",
@@ -169,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         limits = RunLimits(max_steps=args.max_steps, timeout_seconds=args.timeout_seconds)
         suite = load_suite(args.suite) if args.command == "eval" else None
         if suite is not None:
+            if args.decision_mode == "select" and args.provider != "compatible":
+                raise ValueError("select requires a compatible model")
             validate_evaluation_config(
                 suite, repetitions=args.repetitions, order_seed=args.order_seed,
                 provider=args.provider,
@@ -200,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                     suite, gateway, provider=args.provider, origin=sandbox.origin,
                     database_path=sandbox.database_path, output=output, limits=limits,
                     repetitions=args.repetitions, order_seed=args.order_seed, budget=budget,
+                    decision_mode=args.decision_mode,
                 ))
                 summary = {key: value for key, value in report.items() if key != "runs"}
                 print(json.dumps(summary, indent=2))

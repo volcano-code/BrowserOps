@@ -30,6 +30,7 @@ from .contracts import (
     RunLimits,
     ToolAction,
 )
+from .selection import parse_selection
 from .trace import canonical_json
 
 _MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -268,6 +269,7 @@ def _browser_actions(observations: list[dict], browser: list[dict]) -> None:
 
 def verify_evaluation_result(
     directory: Path, task: AgentTask, limits: RunLimits, result_dict: dict[str, Any],
+    decision_mode: str = "direct",
 ) -> None:
     """Reject success unless its task, journal, result and artifacts agree.
 
@@ -277,7 +279,7 @@ def verify_evaluation_result(
     claimed screenshot must exist and match both the trace and browser evidence.
     """
     try:
-        _verify(directory, task, limits, result_dict)
+        _verify(directory, task, limits, result_dict, decision_mode)
     except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
         # Neither filenames nor exception text from untrusted evidence escape.
         raise ValueError("evaluation evidence does not match the executed task") from None
@@ -285,6 +287,7 @@ def verify_evaluation_result(
 
 def _verify(
     directory: Path, task: AgentTask, limits: RunLimits, result: dict[str, Any],
+    decision_mode: str,
 ) -> None:
     directory = _directory(directory)
     persisted = _json(_read(directory, "run.json"))
@@ -318,10 +321,12 @@ def _verify(
     events = _journal(directory, limits)
     started, finished = events[0], events[-1]
     if (
-        started["event"] != "run_started"
+        decision_mode not in ("direct", "select")
+        or started["event"] != "run_started"
         or not _same(started["payload"], {
             "task": task.model_dump(mode="json"), "limits": limits.model_dump(mode="json"),
             "verification_enabled": True,
+            **({"decision_mode": "select"} if decision_mode == "select" else {}),
             "acceptance_contract": acceptance_contract_id(task.goal),
             "acceptance_contract_sha256": acceptance_contract_sha256(task.goal),
         })
@@ -354,7 +359,11 @@ def _verify(
         ):
             _reject()
         usages.append(usage["usage"])
-        action = AgentDecision.model_validate(consume("decision")).action
+        selection = consume("decision")
+        if decision_mode == "select":
+            action = parse_selection(canonical_json(selection), task.goal, reads).action
+        else:
+            action = AgentDecision.model_validate(selection).action
         if isinstance(action, Finish):
             if (
                 call != result["model_calls"]

@@ -30,7 +30,7 @@ from .contracts import (
     RunLimits,
     ToolAction,
 )
-from .selection import parse_selection
+from .selection import check_scope, parse_selection
 from .trace import canonical_json
 
 _MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -362,6 +362,7 @@ def _verify(
         selection = consume("decision")
         if decision_mode == "select":
             action = parse_selection(canonical_json(selection), task.goal, reads).action
+            check_scope(action, task.goal)
         else:
             action = AgentDecision.model_validate(selection).action
         if isinstance(action, Finish):

@@ -18,7 +18,7 @@ from .context import ContextLimitExceeded, build_request
 from .contracts import AgentAnswer, AgentDecision, AgentTask, Finish, RunLimits, ToolAction
 from .gateway import GatewayError, ModelGateway, ModelUsage, OpenAICompatibleGateway
 from .grader import DemoReadOnlyGrader, GradeResult
-from .selection import SelectionError, build_selection_request, parse_selection
+from .selection import SelectionError, build_selection_request, check_scope, parse_selection
 from .tools import ReadOnlyToolRegistry, ToolExecutionError
 from .trace import RunJournal, write_json
 
@@ -149,6 +149,7 @@ class ReadOnlyAgent:
                         break
                     if self.decision_mode == "select":
                         decision = parse_selection(reply.content, task.goal, domain_reads)
+                        check_scope(decision.action, task.goal)
                         # Persist only the validated model choice. The verifier independently
                         # rebuilds the final answer from the journal's observed rows.
                         journal.append("decision", json.loads(reply.content))
@@ -198,7 +199,10 @@ class ReadOnlyAgent:
             status, error_code = "provider_error", exc.code
         except SelectionError as exc:
             error_code = exc.code
-            status = "invalid_response" if exc.code == "invalid_selection" else "invalid_completion"
+            status = {
+                "invalid_selection": "invalid_response",
+                "selection_scope_mismatch": "policy_blocked",
+            }.get(error_code, "invalid_completion")
         except ContextLimitExceeded:
             status, error_code = "context_limit", "context_budget_exceeded"
         except PermissionError:

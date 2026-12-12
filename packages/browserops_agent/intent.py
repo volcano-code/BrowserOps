@@ -43,7 +43,8 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 仅当要求只计高优先级工单时为 true。高优先级客户不表示工单也必须高。
 未结工单数下限为 1 到 60。只要求有未结工单用 1。中文数字转整数。
 未联系天数按整日计算，范围 0 到 365。不少于、至少、已满 N 天含当天用 N，
-严格超过、大于 N 天（不含当天）用 N+1。⑤ 不限天数时用 0。
+严格超过、大于 N 天（不含当天）用 N+1。至少 N 周是 7×N 天，超过 N 周是 7×N+1 天。
+没有联系时间限制时，④ customer_segment 不限时间用 null，⑤ 联合工单筛选用 0。
 
 按两个独立维度提取字段。下面是参数示范，用实际请求替换其中的数字和筛选条件。
 “中等级客户，至少七张任意级别未结工单，三周未联系”
@@ -52,7 +53,7 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 “所有等级客户，五张以上高优先级未结工单，不限联系时间”
 {"kind":"customer_followup_candidates","priority":null,"inactive_days":0,
 "min_open_tickets":5,"high_priority_only":true}
-高优先级修饰工单时最后一项为 true。不限上次联系时间（包括今天联系过）时天数为 0。
+高优先级修饰工单时最后一项为 true。联合工单查询不限时间时天数为 0。
 需要一个客户但用户没有给编号时，必须追问，不可生成示例编号。
 仅下列情况不得执行，goal 必须为 null，message 用中文，missing_fields 默认为 []。
 超范围格式固定为 {"action":"unsupported","goal":null,"message":"说明原因和替代方案",
@@ -64,6 +65,8 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 在 message 提出一个具体问题，missing_fields 列出缺失字段名，不要对明确条件重复询问。
 核对边界：“超过八整天未联系，排除第八天”是合法下限，execute，inactive_days=9；
 “只要第八天”才是精确匹配，unsupported。除 clarify 外，missing_fields 永远是 []。
+例如超过五周用 36 天，刚满五周不算。仅按客户级别分组且不论何时联系，inactive_days=null。
+需要先确认优先级的对象时，clarify，missing_fields=["priority"]。
 /no_think"""
 
 

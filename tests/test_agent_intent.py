@@ -236,3 +236,11 @@ async def test_single_choice_cannot_switch_to_an_unrelated_customer():
         "查 CUST-0222", Recorder(EXECUTE), clarification="CUST-0183",
     )
     assert decision.action == "clarify"
+
+
+async def test_prompt_separates_absent_segment_bounds_from_strict_weeks():
+    gateway = Recorder(CLARIFY)
+    await parse_intent("找一组客户", gateway)
+    prompt = gateway.requests[0].messages[0]["content"]
+    assert "7×N+1" in prompt
+    assert "customer_segment 不限时间用 null" in prompt

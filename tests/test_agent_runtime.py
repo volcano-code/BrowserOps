@@ -555,3 +555,28 @@ async def test_selection_does_not_synthesize_missing_reads(tmp_path):
     assert result.status == "invalid_completion"
     assert result.error_code == "finish_without_relevant_observation"
     assert result.tools_executed == 0
+
+
+@pytest.mark.parametrize("attempt", [
+    action("crm.find_customers", priority="high", inactive_days=9),
+    action("crm.find_customers", priority=None, inactive_days=0),
+    action("support.find_tickets", customer_id=None, status=None),
+    action("crm.get_customer", customer_id="CUST-0001"),
+])
+async def test_selector_rejects_wrong_filter_before_browser(tmp_path, attempt):
+    task = AgentTask.model_validate({
+        "task_id": "cross", "instruction": "优先级只看工单", "goal": {
+            "kind": "customer_followup_candidates", "priority": None, "inactive_days": 9,
+            "min_open_tickets": 1, "high_priority_only": True,
+        },
+    })
+    tools = FakeTools(RuntimeError("unauthorized read"))
+    gateway = ScriptedGateway(attempt)
+    result = await ReadOnlyAgent(gateway, decision_mode="select").run(
+        task, tools, artifact_dir=tmp_path / "case",
+    )
+    assert result.error_code == "selection_scope_mismatch"
+    assert not tools.calls
+    assert json.loads(gateway.requests[0].messages[-1]["content"])["filters"]["customers"] == {
+        "priority": None, "inactive_days": 9,
+    }

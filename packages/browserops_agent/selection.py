@@ -48,6 +48,7 @@ customer_followup_candidates 需要符合条件的客户列表及所有客户的
 程序负责统计工单数量并应用 high_priority_only 和 min_open_tickets。
 crm.find_customers 的 priority 必须原样取 goal.priority，包括 null。
 high_priority_only 只约束工单级别，绝不改变客户级别。
+filters 是允许使用的查询参数。查客户时照抄 customers，查工单时照抄 tickets，禁止修改或补值。
 自行选择工具与顺序，覆盖所需范围后立刻选择 finish。即使行数为零也必须覆盖全部范围。
 status=completed 表示已成功拿到该范围的所有完整记录，不要因为没有看到明细而重复相同操作。
 不要重放已完成动作。只请求还没拿到的数据，全部拿齐则输出 {"action":{"name":"finish"}}。
@@ -80,6 +81,32 @@ _READ_TYPES = (GetCustomer, FindCustomers, FindTickets)
 _Reads = list[tuple[ToolAction, dict[str, object]]]
 
 
+def scoped_reads(goal: Goal) -> tuple[_Query, ...]:
+    """Bind admissible domain reads to typed filters before any browser access."""
+    if isinstance(goal, (CustomerLookupGoal, CustomerSupportOverviewGoal)):
+        customer = GetCustomer(name="crm.get_customer", customer_id=goal.customer_id)
+        if isinstance(goal, CustomerLookupGoal):
+            return (customer,)
+        return customer, FindTickets(
+            name="support.find_tickets", customer_id=goal.customer_id, status=None,
+        )
+    if goal.kind == "ticket_lookup":
+        return (FindTickets(
+            name="support.find_tickets", customer_id=goal.customer_id, status=goal.status,
+        ),)
+    customers = FindCustomers(
+        name="crm.find_customers", priority=goal.priority, inactive_days=goal.inactive_days,
+    )
+    if goal.kind == "customer_segment":
+        return (customers,)
+    return customers, FindTickets(name="support.find_tickets", customer_id=None, status="open")
+
+
+def check_scope(action: ToolAction, goal: Goal) -> None:
+    if not isinstance(action, Finish) and action not in scoped_reads(goal):
+        raise SelectionError("selection_scope_mismatch")
+
+
 def build_selection_request(
     task: AgentTask,
     observations: list[dict[str, object]],
@@ -107,6 +134,11 @@ def build_selection_request(
     content = json.dumps({
         "goal": task.goal.model_dump(mode="json"), "instruction": task.instruction,
         "observations": summaries,
+        "filters": {
+            ("tickets" if isinstance(scope, FindTickets) else "customers"):
+            scope.model_dump(mode="json", exclude={"name"})
+            for scope in scoped_reads(task.goal)
+        },
     }, ensure_ascii=False, separators=(",", ":"))
     if len(SELECTION_PROMPT) + len(content) > limits.max_context_chars:
         raise ContextLimitExceeded("selection exceeds context budget")

@@ -182,3 +182,14 @@ async def test_gateway_honors_smaller_cap_and_exports_every_goal_property_as_req
         assert set(item["required"]) == set(item["properties"])
         assert item["additionalProperties"] is False
         assert all("default" not in prop for prop in item["properties"].values())
+
+
+async def test_domain_prompt_explains_discrete_days_and_independent_priority_fields():
+    gateway = Recorder(CLARIFY)
+    await parse_intent("帮忙列客户。", gateway)
+    system = gateway.requests[0].messages[0]["content"]
+    assert "N+1" in system
+    assert "high_priority_only=false" in system
+    assert "customer_segment" in system and "customer_lookup" in system
+    assert "diagnostic_row_ids" not in system and "gold_goal" not in system
+    assert "CUST-0005" not in system

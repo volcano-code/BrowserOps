@@ -47,7 +47,9 @@ customer_support_overview 需要目标客户档案及该客户全部状态的工
 customer_followup_candidates 需要符合条件的客户列表及所有客户的未结工单。
 程序负责统计工单数量并应用 high_priority_only 和 min_open_tickets。
 自行选择工具与顺序，覆盖所需范围后立刻选择 finish。即使行数为零也必须覆盖全部范围。
-不要重复已完成的查询。finish 不接受 answer 或其他字段。
+status=completed 表示已成功拿到该范围的所有完整记录，不要因为没有看到明细而重复相同操作。
+不要重放已完成动作。只请求还没拿到的数据，全部拿齐则输出 {"action":{"name":"finish"}}。
+finish 不接受 answer 或其他字段。
 /no_think"""
 
 
@@ -96,6 +98,7 @@ def build_selection_request(
         for action, rows, as_of in _join_observations(reads):
             summaries.append({
                 "action": action.model_dump(mode="json"), "row_count": len(rows), "as_of": as_of,
+                "status": "completed",
             })
     except (KeyError, ValueError, TypeError, OverflowError):
         raise SelectionError("answer_not_grounded") from None

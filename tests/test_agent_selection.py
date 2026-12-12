@@ -175,6 +175,7 @@ def test_compact_context_never_sends_business_rows_or_task_id():
     assert payload["instruction"] == "请查询"
     assert payload["observations"][0] == {
         "action": LIST.model_dump(mode="json"), "row_count": 2, "as_of": WHEN,
+        "status": "completed",
     }
     with pytest.raises(ContextLimitExceeded):
         request("语" * 4000)

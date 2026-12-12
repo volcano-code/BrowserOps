@@ -32,6 +32,18 @@ manifest detects disagreement with a trusted reference; it is not a digital
 signature or an independent proof of who built the package. CI artifacts have a
 finite retention period.
 
+To reproduce the build gate on Ubuntu 24.04, use uv 0.13.13 and system
+Python 3.12 in a clean checkout. Run
+`bash scripts/check_release_build.sh artifacts/release/package` with a fresh
+output path. The gate runs the real build and locked export, checks all entries
+including dotfiles, then validates the wheel and committed files. Disabling
+uv's generated .gitignore keeps the two-input contract intact. A pre-existing
+directory or any extra file fails the gate.
+
+CI uses uv for the hashed dependencies and the virtual environment's pip
+with `--no-index --no-deps` for the local wheel. On this host profile pip records
+the wheel SHA-256 in direct_url.json, which the installed-service check requires.
+
 See [deployment instructions](../deploy/README.md) for installation commands. The
 profile uses a non-root browserops account, the host Python interpreter,
 root-owned code/browser files in /opt, and private state in /var/lib/browserops.

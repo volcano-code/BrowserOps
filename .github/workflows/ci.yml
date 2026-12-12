@@ -158,6 +158,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v6
         with:
+          version: "0.13.13"
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - name: Install host Python and rootless isolation profile
@@ -170,10 +171,8 @@ jobs:
           sha256sum /etc/apparmor.d/bwrap-userns-restrict
           sysctl kernel.apparmor_restrict_unprivileged_userns
       - name: Build candidate wheel and export locked runtime dependencies
-        run: |
-          uv build --wheel --out-dir artifacts/release/package
-          uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file artifacts/release/package/runtime-requirements.txt
-          /usr/bin/python3.12 scripts/build_release_manifest.py --output artifacts/release/package
+        id: build_candidate
+        run: bash scripts/check_release_build.sh artifacts/release/package
       - name: Install the wheel on a fresh service account
         run: |
           test ! -e /opt/browserops
@@ -182,9 +181,10 @@ jobs:
           sudo install -d -o "$USER" -g "$(id -gn)" -m 0755 /opt/browserops
           sudo install -d -o root -g browserops -m 0750 /etc/browserops
           sudo install -d -o browserops -g browserops -m 0700 /var/lib/browserops
-          uv venv --python /usr/bin/python3.12 /opt/browserops/venv
+          /usr/bin/python3.12 -m venv /opt/browserops/venv
           uv pip install --python /opt/browserops/venv/bin/python --require-hashes -r artifacts/release/package/runtime-requirements.txt
-          uv pip install --python /opt/browserops/venv/bin/python --no-deps artifacts/release/package/*.whl
+          # pip records the local wheel SHA-256 in direct_url.json for the deployment check.
+          /opt/browserops/venv/bin/python -I -m pip install --no-index --no-deps artifacts/release/package/*.whl
           PLAYWRIGHT_BROWSERS_PATH=/opt/browserops/browsers /opt/browserops/venv/bin/python -m playwright install --with-deps chromium
           sudo chown -R root:root /opt/browserops
       - name: Install and verify shipped service units
@@ -217,7 +217,7 @@ jobs:
         run: sudo systemctl stop browserops-worker@operations.service browserops-api.service || true
       - name: Preserve candidate package
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.build_candidate.outcome == 'success'
         with:
           name: browserops-round13-package
           path: artifacts/release/package/**

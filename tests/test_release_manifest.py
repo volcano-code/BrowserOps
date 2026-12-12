@@ -127,9 +127,10 @@ def test_release_rejects_workflow_commit_mismatch(candidate, monkeypatch):
         release.build_release_manifest(root, package)
 
 
-def test_release_refuses_extra_private_input(candidate):
+@pytest.mark.parametrize("extra", ["identity.sqlite3", ".gitignore", "second.whl"])
+def test_release_refuses_extra_input(candidate, extra):
     root, package, _, _ = candidate
-    (package / "identity.sqlite3").write_bytes(b"private")
+    (package / extra).write_bytes(b"*")
     with pytest.raises(release.ReleaseManifestError, match="unexpected_package_input"):
         release.build_release_manifest(root, package)
 

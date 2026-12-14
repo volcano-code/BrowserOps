@@ -785,17 +785,17 @@ function updateIntentControls() {
 function describeIntent(goal) {
   const id = goal.customer_id || "全部客户";
   const priority = { high: "高", medium: "中", low: "低" }[goal.priority] || "不限";
-  const inactive = goal.inactive_days == null ? "联系时间不限" : `至少 ${goal.inactive_days} 天未联系`;
+  const inactive = goal.inactive_days == null || goal.inactive_days === 0 ? "联系时间不限" : `至少 ${goal.inactive_days} 天未联系`;
   const status = { open: "未结", closed: "已结" }[goal.status] || "全部状态";
   const segment = `客户优先级${priority} · ${inactive}`;
-  const tickets = goal.high_priority_only ? "高优先级未结工单" : "未结工单";
+  const tickets = goal.high_priority_only ? "仅高优先级工单" : "工单优先级不限";
   switch (goal.kind) {
     case "customer_lookup": return `客户资料 · ${id}`;
-    case "customer_segment": return `客户列表 · ${segment}`;
+    case "customer_segment": return `客户列表 · ${segment} · 不按工单筛选`;
     case "ticket_lookup": return `工单列表 · ${id} · ${status}`;
     case "customer_support_overview": return `客户资料及全部工单 · ${id}`;
     case "customer_followup_candidates":
-      return `待跟进客户名单 · ${segment} · 至少 ${goal.min_open_tickets} 张${tickets}`;
+      return `待跟进客户名单 · ${segment} · 至少 ${goal.min_open_tickets} 张未结工单 · ${tickets}`;
     default: throw new Error("无法显示条件，请使用下方表单。");
   }
 }

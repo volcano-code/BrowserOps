@@ -72,6 +72,13 @@ high_priority_only 只看工单：未限定工单级别、工单不限、普通�
 仅按客户级别分组且不论何时联系，inactive_days=null。
 “今天联系过也包括”表示不限制联系时间，不是精确匹配，仍允许查询。
 需要先确认优先级的对象时，clarify，missing_fields=["priority"]。
+输出前最后核对客户名单的依据：
+只按客户级别和上次联系时间选人 → customer_segment，不要生成任何工单字段。
+“高优先级客户，超过十天未联系” → {"kind":"customer_segment","priority":"high","inactive_days":11}
+只有用户明确用未结工单筛选客户，才选 customer_followup_candidates。
+“高优先级客户，名下有未结工单，含普通单” → priority="high", high_priority_only=false。
+“客户不限，有高优先级未结工单” → priority=null, high_priority_only=true。
+所有工单都计数时 high_priority_only=false。
 /no_think"""
 
 
@@ -100,6 +107,12 @@ class IntentDecision(StrictModel):
     def day_adjustment(self) -> dict[str, int | None] | None:
         return self._day_adjustment
 
+    _ticket_adjustment: str | None = PrivateAttr(default=None)
+
+    @property
+    def ticket_adjustment(self) -> str | None:
+        return self._ticket_adjustment
+
     _guard_reason: str | None = PrivateAttr(default=None)
 
     @property
@@ -120,6 +133,61 @@ class IntentDecision(StrictModel):
         if len(set(self.missing_fields)) != len(self.missing_fields):
             raise ValueError("duplicate missing fields")
         return self
+
+
+def _ticket_scope(
+    text: str, decision: IntentDecision, bound: int | Literal["unlimited"] | None,
+    clarification: str | None,
+) -> IntentDecision:
+    """Reconcile explicit Chinese filters on a validated proposal before preview."""
+    goal = decision.goal
+    if not isinstance(goal, CustomerFollowupCandidatesGoal):
+        return decision
+    text = re.sub(r"\s+", "", text)
+    answer = re.sub(r"\s+", "", clarification or "").rstrip("。")
+    if answer in {"只计高优先级工单", "所有优先级都计入"}:
+        high = answer == "只计高优先级工单"
+        if high != goal.high_priority_only:
+            updated = goal.model_copy(update={"high_priority_only": high})
+            decision = decision.model_copy(update={"goal": updated})
+            decision._ticket_adjustment = "only_high_priority" if high else "include_all_priorities"
+        return decision
+    includes = re.search(
+        r"普通(?:工单|单)?也(?:计数|算|计入|包括)|工单(?:优先级|级别|等级)不限"
+        r"|不限工单(?:优先级|级别|等级)|任意级别(?:的)?未结工单", text,
+    )
+    if includes:
+        restricted = re.search(
+            r"高优先级(?:的)?(?:未结|未关闭)?工单|工单(?:优先级|级别|等级)(?:必须)?为?高"
+            r"|普通(?:工单|单)?不(?:计|算)|只(?:算|计|看)高(?!优先级的?客户)", text,
+        )
+        prefix = text[:includes.start()][-4:]
+        uncertain = (re.match(r"吗|么|[?？]", text[includes.end():])
+                     or re.search(r"是否|要不要|不确定|并非|不是|并不|不要", prefix))
+        if restricted or uncertain:
+            question = IntentDecision(
+                action="clarify", goal=None, missing_fields=["high_priority_only"],
+                message="统计未结工单时，是只计高优先级，还是所有优先级都计入？",
+            )
+            question._guard_reason = "ambiguous_ticket_priority"
+            return question
+        if goal.high_priority_only:
+            updated = goal.model_copy(update={"high_priority_only": False})
+            decision = decision.model_copy(update={"goal": updated})
+            decision._ticket_adjustment = "include_all_priorities"
+    elif (
+        isinstance(bound, int) and "客户" in text
+        and not re.search(
+            r"(?<!名)单|工作?票|积压|未结|待办|报修|投诉|案件|请求|ticket", text, re.I,
+        )
+    ):
+        # A contact-date cohort without a ticket predicate needs no support read.
+        segment = CustomerSegmentGoal(
+            kind="customer_segment", priority=goal.priority, inactive_days=bound,
+        )
+        decision = decision.model_copy(update={"goal": segment})
+        decision._ticket_adjustment = "remove_ticket_filter"
+    return decision
 
 
 async def request_intent(
@@ -182,7 +250,8 @@ async def request_intent(
             decision._guard_reason = "unbound_customer"
     goal = decision.goal
     if isinstance(goal, (CustomerSegmentGoal, CustomerFollowupCandidatesGoal)):
-        bound = contact_bound("。".join(data.values()))
+        text = "。".join(data.values())
+        bound = contact_bound(text)
         if bound == "unsupported":
             decision = IntentDecision(
                 action="unsupported", goal=None, missing_fields=[],
@@ -198,6 +267,8 @@ async def request_intent(
                 raw["goal"]["inactive_days"] = normalized
                 decision = IntentDecision.model_validate(raw)
                 decision._day_adjustment = {"proposed": goal.inactive_days, "applied": normalized}
+        if bound != "unsupported":
+            decision = _ticket_scope(text, decision, bound, clarification)
     return decision, reply
 
 

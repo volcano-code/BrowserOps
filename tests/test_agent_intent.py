@@ -280,3 +280,98 @@ async def test_no_lower_bound_substitution_for_other_operators(text):
 def test_explicit_day_bounds(text, days):
     from browserops_agent.contact_days import contact_bound
     assert contact_bound(text) == days
+
+
+async def test_customer_date_filter_does_not_authorize_added_ticket_scope():
+    goal = {**CANDIDATES, "inactive_days": 12, "min_open_tickets": 1}
+    decision = await parse_intent(
+        "给我中优先级客户里超过十一天没联系的名单。", Recorder({**EXECUTE, "goal": goal}),
+    )
+    assert decision.goal.model_dump() == {**SEGMENT, "inactive_days": 12}
+    assert decision.ticket_adjustment == "remove_ticket_filter"
+    assert "ticket_adjustment" not in decision.model_dump()
+
+
+@pytest.mark.parametrize(("text", "answer"), [
+    ("找有至少三张未结工单的中级客户，普通工单也计数。", None),
+    ("工单级别不限，找未结工单至少三张的中级客户。", None),
+    ("查有三张以上未关闭工单的中级客户", "普通单也计入"),
+])
+async def test_explicit_ticket_inclusion_keeps_count_and_day_fields(text, answer):
+    decision = await parse_intent(
+        text, Recorder({**EXECUTE, "goal": CANDIDATES}), clarification=answer,
+    )
+    assert decision.goal.model_dump() == {**CANDIDATES, "high_priority_only": False}
+    assert decision.ticket_adjustment == "include_all_priorities"
+
+
+async def test_one_request_can_correct_both_time_and_ticket_priority():
+    decision = await parse_intent(
+        "超过四周未联系的中优先级客户，至少三张未结工单，工单优先级不限。",
+        Recorder({**EXECUTE, "goal": CANDIDATES}),
+    )
+    assert decision.goal.model_dump() == {
+        **CANDIDATES, "inactive_days": 29, "high_priority_only": False,
+    }
+    assert decision.day_adjustment == {"proposed": 33, "applied": 29}
+    assert decision.ticket_adjustment == "include_all_priorities"
+
+
+@pytest.mark.parametrize("text", [
+    "筛选仍有高优先级未结工单的中级客户，客户不限联系时间。",
+    "找有未结工单的客户，普通工单不计数，只算高优先级工单。",
+    "中级客户中，名下还有三张加急单的。",
+    "查有未结工单的中优先级客户，客户优先级不限。",
+])
+async def test_real_or_implicit_ticket_conditions_are_never_removed(text):
+    decision = await parse_intent(text, Recorder({**EXECUTE, "goal": CANDIDATES}))
+    assert decision.goal.kind == "customer_followup_candidates"
+    assert decision.goal.high_priority_only
+    assert decision.ticket_adjustment is None
+
+
+@pytest.mark.parametrize("text", [
+    "列出未结工单至少三张的客户，只计高优先级工单，普通工单也算。",
+    "查有高优先级未结工单的客户。工单等级不限。",
+    "查有未结工单的客户，普通工单也计数吗？",
+])
+async def test_conflicting_or_unresolved_ticket_scope_needs_clarification(text):
+    decision = await parse_intent(text, Recorder({**EXECUTE, "goal": CANDIDATES}))
+    assert decision.goal is None and decision.action == "clarify"
+    assert decision.missing_fields == ["high_priority_only"]
+    assert decision.guard_reason == "ambiguous_ticket_priority"
+
+
+async def test_explicit_reply_resolves_prior_ticket_question():
+    decision = await parse_intent(
+        "有未结工单的客户，普通工单也算吗？", Recorder({**EXECUTE, "goal": CANDIDATES}),
+        clarification="所有优先级都计入",
+    )
+    assert decision.action == "execute" and not decision.goal.high_priority_only
+
+
+async def test_question_mark_on_customer_list_does_not_cancel_an_explicit_filter():
+    goal = {**CANDIDATES, "high_priority_only": False}
+    decision = await parse_intent(
+        "工单级别不限，有三张未结工单的客户有哪些？", Recorder({**EXECUTE, "goal": goal}),
+    )
+    assert decision.goal.model_dump() == goal
+
+
+async def test_clarification_can_select_only_high_priority():
+    decision = await parse_intent(
+        "有未结工单的客户，普通工单也算吗？",
+        Recorder({**EXECUTE, "goal": {**CANDIDATES, "high_priority_only": False}}),
+        clarification="只计高优先级工单",
+    )
+    assert decision.action == "execute" and decision.goal.high_priority_only
+    assert decision.ticket_adjustment == "only_high_priority"
+
+
+async def test_only_high_customers_does_not_mean_only_high_tickets():
+    decision = await parse_intent(
+        "只看高优先级客户，名下有未结工单即可，工单优先级不限。",
+        Recorder({**EXECUTE, "goal": {**CANDIDATES, "priority": "high"}}),
+    )
+    assert decision.goal and decision.goal.priority == "high"
+    assert decision.goal.high_priority_only is False

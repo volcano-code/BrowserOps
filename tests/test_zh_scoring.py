@@ -141,3 +141,11 @@ async def test_guard_and_model_actions_have_separate_denominators(tmp_path):
     assert scored["summary"]["action_correct"] == 2
     assert scored["summary"]["model_action_correct"] == scored["summary"]["guard_count"] == 1
     assert scored["summary"]["total"] == 20
+
+
+def test_ticket_scope_clarification_is_never_a_query():
+    item = {"action": "clarify", "goal": None, "message": "计入哪些工单？",
+            "missing_fields": ["high_priority_only"], "model_action": "execute",
+            "guard_reason": "ambiguous_ticket_priority"}
+    assert scoring._parse(item)[1] is None
+    assert scoring._parse({**item, "action": "refuse", "missing_fields": []})[1]

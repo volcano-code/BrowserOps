@@ -91,6 +91,11 @@ async def test_chinese_request_to_verified_rows(secure_workbench, intent_provide
                     "priority": "high" if pos == 0 else None,
                     "inactive_days": 14, "min_open_tickets": 1, "high_priority_only": pos == 1,
                 }
+                preview = page.locator("#intent-result")
+                await expect(preview).to_contain_text(
+                    "仅高优先级工单" if pos == 1 else "工单优先级不限",
+                    timeout=1500,
+                )
                 created = await submit(page, "confirm")
                 run = created["run"]
                 assert created["created"] and run["task"]["goal"] == data["goal"]

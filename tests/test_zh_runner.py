@@ -67,3 +67,25 @@ async def test_predictions_account_for_invalid_or_indeterminate_usage(tmp_path, 
         assert budget.snapshot()["reported_tokens"] == 14
     with pytest.raises(FileExistsError):
         await predict(text, gateway, budget, out)
+
+
+async def test_local_log_distinguishes_proposed_and_applied_ticket_scope(tmp_path):
+    goal = {"kind": "customer_followup_candidates", "priority": "high", "inactive_days": 21,
+            "min_open_tickets": 2, "high_priority_only": True}
+
+    def reply(request):
+        data = {"action": "execute", "goal": goal, "message": "", "missing_fields": []}
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(data)}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 14},
+        })
+
+    cfg = GatewayConfig(base_url="http://localhost:9/v1", model="test",
+                        input_price_per_million=2, output_price_per_million=4)
+    gateway = OpenAICompatibleGateway(cfg, transport=httpx.MockTransport(reply))
+    requests = {"A01": "查至少两张未结工单的高优先级客户，普通工单也算。"}
+    budget = BatchBudget(cfg, 1, 9000, 50000, 2000)
+    result = await predict(requests, gateway, budget, tmp_path / "run")
+    assert result["A01"]["model_goal"] == goal
+    assert result["A01"]["goal"] == {**goal, "high_priority_only": False}
+    assert result["A01"]["ticket_adjustment"] == "include_all_priorities"

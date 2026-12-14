@@ -70,6 +70,8 @@ async def predict(
             record.update(model=reply.model, usage=asdict(reply.usage))
             budget.settle(reply.usage)
             record.update(decision.model_dump(mode="json"), status="parsed",
+                          model_goal=json.loads(reply.content)["goal"],
+                          ticket_adjustment=decision.ticket_adjustment,
                           guard_reason=decision.guard_reason,
                           day_adjustment=decision.day_adjustment,
                           model_action="execute" if decision.guard_reason

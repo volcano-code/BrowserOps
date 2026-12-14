@@ -1,5 +1,7 @@
 # Paired evaluation of Chinese customer requests
 
+For current candidate filtering and selector decoding see [Round 18](ROUND18.md).
+
 The command below compares three ways to answer the same request in the same
 synthetic CRM. Each arm gets its own database seeded with the same rows.
 Only the original words and public field definitions enter intent parsing.

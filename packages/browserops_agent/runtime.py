@@ -149,7 +149,7 @@ class ReadOnlyAgent:
                         break
                     if self.decision_mode == "select":
                         decision = parse_selection(reply.content, task.goal, domain_reads)
-                        check_scope(decision.action, task.goal)
+                        check_scope(decision.action, task.goal, domain_reads)
                         # Persist only the validated model choice. The verifier independently
                         # rebuilds the final answer from the journal's observed rows.
                         journal.append("decision", json.loads(reply.content))
@@ -202,6 +202,7 @@ class ReadOnlyAgent:
             status = {
                 "invalid_selection": "invalid_response",
                 "selection_scope_mismatch": "policy_blocked",
+                "selection_already_read": "policy_blocked",
             }.get(error_code, "invalid_completion")
         except ContextLimitExceeded:
             status, error_code = "context_limit", "context_budget_exceeded"

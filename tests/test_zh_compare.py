@@ -16,6 +16,8 @@ def test_external_plan_validation_precedes_any_inference(tmp_path):
 
 @pytest.mark.browser
 async def test_shared_intents_and_fixed_assembly_against_mock_ollama(tmp_path, monkeypatch):
+    from dataclasses import replace
+
     import httpx
 
     from browserops_agent.gateway import GatewayConfig, OpenAICompatibleGateway
@@ -28,11 +30,14 @@ async def test_shared_intents_and_fixed_assembly_against_mock_ollama(tmp_path, m
         assert not any(k in data for k in ("id", "gold_goal", "expected_action"))
         seen.append(data)
         if "goal" in data:
+            assert isinstance(body["format"], dict)
+            assert body["format"]["properties"]["action"]["anyOf"]
             if data["observations"]:
                 answer = {"action": {"name": "finish"}}
             else:
                 answer = {"action": {"name": "crm.get_customer", "customer_id": "CUST-0016"}}
         elif data["instruction"] == scoring.load_requests()["J38"]:
+            assert body["format"] == "json"
             answer = {"action": "execute", "message": "", "missing_fields": [],
                       "goal": {"kind": "customer_lookup", "customer_id": "CUST-0016"}}
         else:
@@ -48,7 +53,10 @@ async def test_shared_intents_and_fixed_assembly_against_mock_ollama(tmp_path, m
                            output_price_per_million=0)
     gateway = OpenAICompatibleGateway(config, transport=httpx.MockTransport(handle))
     dest = tmp_path / "abc"
-    summary = await run_comparison(gateway, dest, "development", None)
+    selector = OpenAICompatibleGateway(
+        replace(config, response_format="json_schema"), transport=httpx.MockTransport(handle),
+    )
+    summary = await run_comparison(gateway, dest, "development", None, selector=selector)
     assert len(seen) == 22
     assert summary["calls"] == 22 and summary["tokens"] == 176
     assert summary["arms"]["B"]["end_to_end_verified"] == 1

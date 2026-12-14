@@ -577,6 +577,17 @@ async def test_selector_rejects_wrong_filter_before_browser(tmp_path, attempt):
     )
     assert result.error_code == "selection_scope_mismatch"
     assert not tools.calls
-    assert json.loads(gateway.requests[0].messages[-1]["content"])["filters"]["customers"] == {
-        "priority": None, "inactive_days": 9,
+    assert json.loads(gateway.requests[0].messages[-1]["content"])["choices"][0] == {
+        "name": "crm.find_customers", "priority": None, "inactive_days": 9,
     }
+
+
+async def test_completed_selection_is_not_dispatched_twice(tmp_path):
+    pick = action("crm.get_customer", customer_id="CUST-0005")
+    gateway = ScriptedGateway(pick, pick, action("finish"))
+    tools = FakeTools({"rows": [], "as_of": None}, {"rows": [], "as_of": None})
+    result = await ReadOnlyAgent(gateway, decision_mode="select").run(
+        lookup_task(), tools, artifact_dir=tmp_path / "case",
+    )
+    assert len(tools.calls) == 1
+    assert result.status == "policy_blocked" and result.error_code == "selection_already_read"

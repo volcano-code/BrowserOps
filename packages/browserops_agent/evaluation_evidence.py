@@ -362,7 +362,7 @@ def _verify(
         selection = consume("decision")
         if decision_mode == "select":
             action = parse_selection(canonical_json(selection), task.goal, reads).action
-            check_scope(action, task.goal)
+            check_scope(action, task.goal, reads)
         else:
             action = AgentDecision.model_validate(selection).action
         if isinstance(action, Finish):

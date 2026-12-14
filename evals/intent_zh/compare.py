@@ -100,6 +100,7 @@ async def run_comparison(
     selector = selector or gateway
     if (config.protocol != "ollama" or selector.config != replace(
         config, max_output_tokens=selector.config.max_output_tokens,
+        response_format=selector.config.response_format,
     ) or config.input_price_per_million != 0 or config.output_price_per_million != 0):
         raise ValueError("one zero-priced local Ollama model required")
     requests, labels, spec = load_population(split, plan, repeat)
@@ -113,6 +114,8 @@ async def run_comparison(
         "label_hash": _sha(canonical_json(labels).encode()),
         "model": config.model, "intent_prompt": _sha(INTENT_PROMPT.encode()),
         "selector_prompt": _sha(SELECTION_PROMPT.encode()),
+        "selector_format": selector.config.response_format,
+        "intent_format": config.response_format,
         "budgets": {"intent": parsing.policy(), "selector": choosing.policy()},
     }
     write_json(output / "manifest.json", manifest)
@@ -160,6 +163,8 @@ def main() -> int:
     parser.add_argument("--split", required=True, choices=["development", "held_out"])
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--repeat", type=int, default=0, choices=[0, 1, 2])
+    parser.add_argument("--selector-format", choices=["json_object", "json_schema"],
+                        default="json_schema", help="Decoding for C only")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -169,6 +174,7 @@ def main() -> int:
                 OpenAICompatibleGateway(config), args.output, args.split, args.plan, args.repeat,
                 selector=OpenAICompatibleGateway(replace(
                     config, max_output_tokens=min(512, config.max_output_tokens),
+                    response_format=args.selector_format,
                 )),
             ))
     except (OSError, KeyError, TypeError, ValueError, GatewayError):

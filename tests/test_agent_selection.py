@@ -201,18 +201,47 @@ def test_invalid_evidence_does_not_reach_the_next_model_request(observation):
     assert "private" not in str(error.value)
 
 
-def test_json_schema_only_lists_read_tools_and_finish():
+def test_json_schema_only_lists_pending_scoped_reads_before_finish():
     schema = request().response_schema
     assert schema["type"] == "object"
     assert set(schema["required"]) == {"action"}
     names = set()
-    for definition in schema["$defs"].values():
+    for definition in schema["properties"]["action"]["anyOf"]:
         names.add(definition["properties"]["name"]["const"])
         assert definition["additionalProperties"] is False
         assert set(definition["required"]) == set(definition["properties"])
-    assert names == {"crm.get_customer", "crm.find_customers", "support.find_tickets", "finish"}
+    assert names == {"crm.get_customer", "support.find_tickets"}
 
 
 def test_priority_projection_explained_in_selector_prompt():
     prompt = request().messages[0]["content"]
     assert "goal.priority" in prompt and "工单级别" in prompt
+
+
+@pytest.mark.parametrize("tickets_first", [False, True])
+def test_offer_only_pending_exact_actions_even_when_results_are_empty(tickets_first):
+    goal = CustomerFollowupCandidatesGoal(
+        priority=None, inactive_days=0, min_open_tickets=2, high_priority_only=True,
+    )
+    task = AgentTask(task_id="pair", instruction="工单优先级高", goal=goal)
+    customers = {"name": "crm.find_customers", "priority": None, "inactive_days": 0}
+    tickets = {"name": "support.find_tickets", "status": "open", "customer_id": None}
+    first, second = (tickets, customers) if tickets_first else (customers, tickets)
+    observations = []
+    for pending in [[customers, tickets], [second], []]:
+        req = build_selection_request(
+            task, observations, RunLimits(max_observations=1), remaining_output_tokens=128,
+        )
+        options = pending or [{"name": "finish"}]
+        assert json.loads(req.messages[-1]["content"])["choices"] == options
+        schema = req.response_schema["properties"]["action"]["anyOf"]
+        values = [{k: v["const"] for k, v in item["properties"].items()} for item in schema]
+        assert values == options
+        for item in schema:
+            assert item["additionalProperties"] is False
+            assert set(item["required"]) == item["properties"].keys()
+        if pending:
+            selected = first if not observations else second
+            observations.append({"action": selected, "result": {
+                "as_of": WHEN if selected == customers else None, "rows": [],
+            }})

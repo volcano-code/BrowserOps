@@ -1,25 +1,37 @@
 # BrowserOps
 
-**Controlled, verifiable browser operations for customer workflows.**
+**面向客服工作台的中文只读 Agent**　Python 3.12 · FastAPI · Pydantic · Playwright · SQLite · Ollama
 
-BrowserOps combines a synthetic CRM and support workspace with a bounded read-only
-agent. The agent receives a typed business goal and a natural-language instruction,
-chooses from a small tool registry, reads data through Playwright, and returns
-structured records. An independent SQLite grader can check the answer and confirm
-that the demo's business state is unchanged.
+一句“高优先级”会改变最终的回访名单。在同一份合成 CRM 中，固定“至少 14 天未联系、还有未结工单”，要求**客户**优先级高得到 8 人，要求**工单**优先级高得到 4 人。两份名单只有 3 人重合。BrowserOps 在执行前分别展示这两个条件，用户确认后才会入队。
 
-The authenticated application also supports follow-up proposals bound to immutable
-customer snapshots, separate approval and execution, atomic local write receipts,
-and independent saved-record verification. Those write APIs are **not exposed to
-the read-only agent**.
+![在工作台核对客户级别、联系时间和工单筛选条件](docs/intent-preview-zh.png)
 
-[Real local model experiments and Chinese workbench preview](docs/ROUND14-15.md)
-cover typed tool selection and two separately scored 20-request Chinese sets.
-The live evaluation runs against a synthetic CRM through Playwright.
+[中文演示与评测](docs/ROUND17.md) · [业务与运行时架构](docs/ARCHITECTURE.md) · [本地模型配置](docs/ROUND14-15.md) · [三方案复现](docs/ROUND16.md)
 
-[Compare rules, model parsing and constrained tool selection](docs/ROUND16.md)
-on shared Chinese inputs. The workbench regression also covers the difference
-between high-priority customers and high-priority tickets.
+```mermaid
+flowchart LR
+    U["中文请求"] --> M["模型提议与字段校验"]
+    M -->|信息不足| Q["一次补答"]
+    Q --> M
+    M -->|写入或超范围| S["停止并说明"]
+    M -->|只读目标| P["用户核对条件"]
+    P -->|确认| W["工作区队列"]
+    W --> B["隔离 Chromium 与只读代理"]
+    B --> V["结果与证据"]
+    D[("合成业务库")] --> G["独立核验"]
+    G --> V
+```
+
+BrowserOps is a single-host application for controlled, verifiable customer workflows.
+It supports five typed queries over a synthetic CRM. An optional model translates
+Chinese instructions into explicit filters. The operator can inspect the scope
+before submitting the task. A separate grader compares full records with the
+database snapshot. The evaluator also checks the original task intent.
+
+The authenticated application supports separate human approval and execution of
+follow-up proposals. Those write APIs are outside the read-only agent's tool set.
+The default setup needs no model credentials. See the local demo below or the
+[three-way study](docs/ROUND17.md) for task-level evidence and limitations.
 
 ## What works today
 

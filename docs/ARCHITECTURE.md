@@ -8,20 +8,48 @@ saved result, and retain evidence. The current agent implements only the **read-
 portion**. Authenticated users can exercise the application's separate approval/write APIs;
 the agent has no tools for them.
 
+## Chinese request to verified result
+
+The [workbench example](ROUND17.md) distinguishes customer priority from ticket
+priority. In a secure session, an optional parser sees only the instruction and
+one optional clarification. The host validates every field, checks customer ID
+provenance and reconciles explicit day, customer and ticket constraints. The
+operator previews the applied goal. A scoped confirmation token refers to the
+server-held task. The client cannot supply replacement filters on confirmation.
+
+```mermaid
+flowchart TD
+    U["Operator"] --> P["Opt-in model and contract checks"]
+    P -->|clarify once| U
+    P -->|refuse or unsupported| Stop["No queue entry"]
+    P -->|preview| V["Confirm applied filters"]
+    V --> Q["Workspace queue and lease"]
+    Q --> W["Worker checks current authority"]
+    W --> R["Read tools via Playwright and host broker"]
+    R --> O["Observed rows and run journal"]
+    O --> G["Independent coverage and database checks"]
+    DB[("Synthetic CRM")] --> G
+    G --> E["Verified rows and evidence, or failure"]
+```
+
+During evaluation, a second check compares these results with the reference
+intent. That distinction catches a correct answer to the wrong query. The
+reference labels are available only in the offline experiment.
+
 ## Current implementation and remaining work
 
 | Capability | Current implementation | Remaining work |
 |---|---|---|
 | Application | Session-authenticated workbench, workspace-specific SQLite CRM/ticket data, task controls and result timeline | External connectors, federated SSO/MFA |
-| Task contract | Natural-language instruction plus validated lookup/filter goal | Broader intent extraction with explicit acceptance contracts |
-| Planning | One structured model decision per loop iteration; deterministic fixture provider or explicit compatible endpoint | Live model quality, robustness, and cost evaluation |
+| Task contract | Opt-in Chinese preview, single clarification and validated typed goals | Broader intent extraction with explicit acceptance contracts |
+| Planning | One structured model decision per loop iteration; deterministic fixture provider or explicit compatible endpoint | Broader task families and provider comparisons |
 | Browser execution | Rootless Chromium namespaces for secure workers, host read broker, guarded Playwright tools | Deployment resource quotas, broader sandbox threat validation |
 | Approval | Immutable customer snapshot and payload, revocable authority, separate human-approved execution, atomic local receipt and readback | Approved agent write tools after isolation gates; remote connector reconciliation |
 | Completion | Complete observed records, plus optional independent same-database grading | Connector-specific verifiers for remote systems |
 | Evidence | Per-attempt journals/reports/screenshots, immutable workspace ZIP storage, role-based downloads, retention, transactional audit export and offline deployment backup | Replicated object storage, signatures, scheduled off-host backup and source-directory retention |
 | Operations | Installed systemd API/worker profile, supervisor presence, scoped readiness/metrics and quiescent backup/restore | External deployment/TLS acceptance, alert delivery, aggregate resource capacity and multi-host availability |
 | Runtime | Agent limits plus a leased local queue, supervised child attempts, fenced completion, cancellation, bounded read-only recovery | Distributed scheduling, remote write-outcome reconciliation, deployment process isolation |
-| Evaluation | Executable read-only suite and adversarial integration tests | Independent live-model comparisons and broader unseen tasks |
+| Evaluation | Local model comparisons, public read-only suite and integration tests | External evaluation and broader unseen tasks |
 
 ## Round 3 execution boundary
 
@@ -39,8 +67,8 @@ flowchart TD
 ```
 
 `browserops_agent.contracts` defines strict, extra-field-rejecting task, action, row,
-and answer models. Supported task goals are customer lookup, customer segmentation,
-and ticket lookup. The instruction supplies context; the typed goal supplies the
+and answer models. Current task goals cover customer lookup, segmentation, ticket lookup,
+customer support overviews and follow-up candidate selection. The instruction supplies context; the typed goal supplies the
 acceptance criteria. Neither grants new execution permissions.
 
 `browserops_agent.context` assembles a bounded request containing the task, decision

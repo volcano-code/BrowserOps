@@ -22,7 +22,7 @@ from browserops_agent.gateway import (
     without_model_api_key,
 )
 from browserops_agent.intent import INTENT_PROMPT
-from browserops_agent.selection import SELECTION_PROMPT
+from browserops_agent.selection import selector_prompt
 from browserops_agent.trace import canonical_json, write_json
 
 from .rules import parse_rules
@@ -108,12 +108,13 @@ async def run_comparison(
     n = len(requests)
     parsing = BatchBudget(config, n, n * 9216, 1, 8192)
     choosing = BatchBudget(selector.config, 4 * n, 4 * n * 4608, 1, 4096)
+    prompt = selector_prompt(selector.config.response_format == "json_object")
     manifest = {
         "code": _code_provenance(), "split": split, "dataset": DATASET, "repeat": repeat,
         "plan": spec, "request_hash": _sha(canonical_json(requests).encode()),
         "label_hash": _sha(canonical_json(labels).encode()),
         "model": config.model, "intent_prompt": _sha(INTENT_PROMPT.encode()),
-        "selector_prompt": _sha(SELECTION_PROMPT.encode()),
+        "selector_prompt": _sha(prompt.encode()),
         "selector_format": selector.config.response_format,
         "intent_format": config.response_format,
         "budgets": {"intent": parsing.policy(), "selector": choosing.policy()},

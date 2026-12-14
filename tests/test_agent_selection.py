@@ -245,3 +245,16 @@ def test_offer_only_pending_exact_actions_even_when_results_are_empty(tickets_fi
             observations.append({"action": selected, "result": {
                 "as_of": WHEN if selected == customers else None, "rows": [],
             }})
+
+
+def test_plain_json_choices_are_complete_parseable_responses():
+    task = AgentTask(task_id="demo", instruction="查客户与工单", goal=OVERVIEW)
+    req = build_selection_request(
+        task, [], RunLimits(), remaining_output_tokens=512, plain_json=True,
+    )
+    data = json.loads(req.messages[-1]["content"])
+    assert "choices" not in data
+    lines = [x for x in req.messages[0]["content"].splitlines() if x.startswith("{")]
+    actions = [parse_selection(x, OVERVIEW, []).action for x in lines]
+    assert "查客户与工单" not in req.messages[0]["content"]
+    assert actions == [GET, FindTickets(name="support.find_tickets", customer_id=CID, status=None)]

@@ -30,7 +30,7 @@ from .evaluation_metrics import summarize, task_summary
 from .gateway import ModelGateway, OpenAICompatibleGateway
 from .grader import DatabaseSnapshot, DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
-from .selection import SELECTION_PROMPT, FixedSelector
+from .selection import FixedSelector, selector_prompt
 from .tools import ReadOnlyToolRegistry
 from .trace import canonical_json, write_json
 
@@ -437,7 +437,10 @@ async def evaluate(
     }
     manifest["decision_mode"] = decision_mode
     if decision_mode == "select":
-        manifest["selection_prompt_sha256"] = hashlib.sha256(SELECTION_PROMPT.encode()).hexdigest()
+        plain = (isinstance(gateway, OpenAICompatibleGateway)
+                 and gateway.config.response_format == "json_object")
+        prompt = selector_prompt(plain)
+        manifest["selection_prompt_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
     if isinstance(gateway, OpenAICompatibleGateway):
         cfg = gateway.config
         manifest["adapter"] = {

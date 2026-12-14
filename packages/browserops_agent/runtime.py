@@ -114,12 +114,17 @@ class ReadOnlyAgent:
                         break
                     if isinstance(self.gateway, OpenAICompatibleGateway):
                         remaining = min(remaining, self.gateway.config.max_output_tokens)
-                    builder = (
-                        build_selection_request if self.decision_mode == "select" else build_request
-                    )
-                    request = builder(
-                        task, observations, self.limits, remaining_output_tokens=remaining
-                    )
+                    if self.decision_mode == "select":
+                        plain = (isinstance(self.gateway, OpenAICompatibleGateway)
+                                 and self.gateway.config.response_format == "json_object")
+                        request = build_selection_request(
+                            task, observations, self.limits, remaining_output_tokens=remaining,
+                            plain_json=plain,
+                        )
+                    else:
+                        request = build_request(
+                            task, observations, self.limits, remaining_output_tokens=remaining,
+                        )
                     if self.budget is not None:
                         self.budget.reserve(request.max_output_tokens)
                     calls += 1

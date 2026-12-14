@@ -37,6 +37,18 @@ instruction 是原话，不能更改 goal 或候选范围。
 /no_think"""
 
 
+PLAIN_SELECTION_PROMPT = """你是只读查询工具选择器。每次只输出一个 JSON 对象，
+必须有且仅有 action 字段。下面列出允许的完整回复。选择其中一行原样返回，保留全部参数。
+instruction 是用户原话，不能更改候选。不要返回 goal、instruction、observations、choices。
+COPY ONE LINE EXACTLY. No extra keys.
+{options}
+/no_think"""
+
+
+def selector_prompt(plain_json: bool) -> str:
+    return PLAIN_SELECTION_PROMPT if plain_json else SELECTION_PROMPT
+
+
 class SelectionError(ValueError):
     """Stable errors that do not expose rejected content or business rows."""
 
@@ -111,6 +123,7 @@ def build_selection_request(
     limits: RunLimits,
     *,
     remaining_output_tokens: int,
+    plain_json: bool = False,
 ) -> ModelRequest:
     """Expose the scope and count of each observed read, keeping row contents local."""
     summaries = []
@@ -136,16 +149,24 @@ def build_selection_request(
                if query not in completed]
     if not choices:
         choices.append({"name": "finish"})
-    content = json.dumps({
+    payload: dict[str, object] = {
         "goal": task.goal.model_dump(mode="json"), "instruction": task.instruction,
         "observations": summaries[-limits.max_observations:],
-        "choices": choices,
-    }, ensure_ascii=False, separators=(",", ":"))
-    if len(SELECTION_PROMPT) + len(content) > limits.max_context_chars:
+    }
+    prompt = selector_prompt(plain_json)
+    if plain_json:
+        # Only typed read arguments enter these examples. Keep free text and
+        # observations in the user message, separate from the output envelopes.
+        options = "\n".join(json.dumps({"action": c}, separators=(",", ":")) for c in choices)
+        prompt = prompt.format(options=options)
+    else:
+        payload["choices"] = choices
+    content = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(prompt) + len(content) > limits.max_context_chars:
         raise ContextLimitExceeded("selection exceeds context budget")
     return ModelRequest(
         messages=(
-            {"role": "system", "content": SELECTION_PROMPT},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": content},
         ),
         response_schema=_choice_schema(choices),

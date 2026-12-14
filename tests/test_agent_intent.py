@@ -375,3 +375,34 @@ async def test_only_high_customers_does_not_mean_only_high_tickets():
     )
     assert decision.goal and decision.goal.priority == "high"
     assert decision.goal.high_priority_only is False
+
+
+@pytest.mark.parametrize(("word", "level"), [("高", "high"), ("中", "medium"), ("低", "low")])
+async def test_explicit_customer_tier_survives_an_unrestricted_ticket_filter(word, level):
+    goal = {**CANDIDATES, "priority": None}
+    decision = await parse_intent(
+        f"有未结工单的{word}优先级客户，工单级别不限。", Recorder({**EXECUTE, "goal": goal}),
+    )
+    assert decision.goal.model_dump() == {**goal, "priority": level, "high_priority_only": False}
+    assert decision.ticket_adjustment == "include_all_priorities"
+    assert decision.priority_adjustment == {"proposed": None, "applied": level}
+
+
+@pytest.mark.parametrize("text", [
+    "排除高优先级客户，只留下有未结工单的。", "中优先级客户和低优先级客户都算。",
+    "客户等级不限，高优先级客户也可以，有未结工单就好。",
+    "有高优先级工单的客户。", "中低优先级客户都列出来。",
+])
+async def test_priority_recovery_requires_one_positive_customer_modifier(text):
+    goal = {**CANDIDATES, "priority": None}
+    decision = await parse_intent(text, Recorder({**EXECUTE, "goal": goal}))
+    assert decision.goal.priority is None
+    assert decision.priority_adjustment is None
+
+
+async def test_missing_customer_id_question_never_requests_a_phone_number():
+    result = await parse_intent("给我来电客户的档案。", Recorder({
+        **CLARIFY, "message": "请提供电话号码。",
+    }))
+    assert result.action == "clarify" and result.goal is None
+    assert "CUST-" in result.message and "电话" not in result.message

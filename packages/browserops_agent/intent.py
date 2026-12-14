@@ -107,6 +107,12 @@ class IntentDecision(StrictModel):
     def day_adjustment(self) -> dict[str, int | None] | None:
         return self._day_adjustment
 
+    _priority_adjustment: dict[str, str | None] | None = PrivateAttr(default=None)
+
+    @property
+    def priority_adjustment(self) -> dict[str, str | None] | None:
+        return self._priority_adjustment
+
     _ticket_adjustment: str | None = PrivateAttr(default=None)
 
     @property
@@ -133,6 +139,30 @@ class IntentDecision(StrictModel):
         if len(set(self.missing_fields)) != len(self.missing_fields):
             raise ValueError("duplicate missing fields")
         return self
+
+
+def _customer_priority(text: str, decision: IntentDecision) -> IntentDecision:
+    """Recover a single explicit customer modifier only when the proposal omitted it."""
+    goal = decision.goal
+    if not isinstance(goal, (CustomerSegmentGoal, CustomerFollowupCandidatesGoal)):
+        return decision
+    text = re.sub(r"\s+", "", text)
+    tiers = re.findall(r"([高中低])优先级的?客户", text)
+    if goal.priority is not None or len(tiers) != 1:
+        return decision
+    # Do not interpret alternatives, exclusions or a reference to one example
+    # as a positive request to restrict the customer cohort.
+    if re.search(
+        r"排除|除外|除[高中低]|不含|去掉|不包括|非[高中低]|不是|例如"
+        r"|不要[高中低]|[高中低][和或、]?[高中低]"
+        r"|客户(?:级别|等级|优先级)?不限|不限客户|所有客户|[高中低]优先级的?客户也", text,
+    ):
+        return decision
+    priority = {"高": "high", "中": "medium", "低": "low"}[tiers[0]]
+    updated = goal.model_copy(update={"priority": priority})
+    result = decision.model_copy(update={"goal": updated})
+    result._priority_adjustment = {"proposed": None, "applied": priority}
+    return result
 
 
 def _ticket_scope(
@@ -230,6 +260,11 @@ async def request_intent(
         ))
     except (ValueError, TypeError, RecursionError):
         raise IntentError("invalid_intent_response", reply) from None
+    if decision.action == "clarify" and decision.missing_fields == ["customer_id"]:
+        # A telephone number cannot identify a customer in the supported query contract.
+        decision = decision.model_copy(update={
+            "message": "请问要查哪位客户？请输入客户编号（CUST- 加四位数字）。",
+        })
     # These contracts represent at most one customer ID. Do not let the model
     # invent an ID, switch customers or broaden an explicit ID into all records.
     if decision.goal is not None:
@@ -269,6 +304,7 @@ async def request_intent(
                 decision._day_adjustment = {"proposed": goal.inactive_days, "applied": normalized}
         if bound != "unsupported":
             decision = _ticket_scope(text, decision, bound, clarification)
+            decision = _customer_priority(text, decision)
     return decision, reply
 
 

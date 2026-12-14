@@ -365,3 +365,29 @@ async def test_workspace_switch_discards_late_download_at_each_async_boundary(
             assert errors == []
         finally:
             await browser.close()
+
+
+@pytest.mark.browser
+async def test_refresh_preserves_unsaved_retention_only_in_current_workspace(
+    secure_workbench: SecureWorkbench,
+) -> None:
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            executable_path=os.getenv("BROWSEROPS_CHROMIUM_EXECUTABLE") or None,
+        )
+        try:
+            page = await browser.new_page()
+            await login(page, secure_workbench, "administrator")
+            await page.locator('.nav-item[data-view="workspace"]').click()
+            field = page.locator("#evidence-retention-days")
+            await expect(field).to_have_value("30")
+            await field.fill("7")
+            # Join the page's asynchronous refresh before inspecting the draft.
+            await page.evaluate("() => refreshAll()")
+            assert await field.input_value() == "7"
+            await page.locator("#workspace-select").select_option("beta")
+            await expect(field).to_have_value("30")
+            await page.locator("#workspace-select").select_option("alpha")
+            await expect(field).to_have_value("30")
+        finally:
+            await browser.close()

@@ -20,7 +20,7 @@ const agentView = {
   refresh: null, timer: null, detailId: null, detailVersion: 0,
   submission: null, cancelling: new Set(), listHtml: null, detailHtml: null, defaultInstruction: null
 };
-const evidenceView = { downloading: new Set(), prunePreview: null, auditCursor: 0, auditThrough: null, busy: false };
+const evidenceView = { retentionDirty: false, accessVersion: 0, downloading: new Set(), prunePreview: null, auditCursor: 0, auditThrough: null, busy: false };
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -78,6 +78,9 @@ function clearWorkspace() {
   $("#evidence-controls").querySelectorAll("button").forEach((button) => { button.disabled = false; });
   $("#evidence-prune-result").textContent = "";
   $("#evidence-prune-confirm").hidden = true;
+  evidenceView.retentionDirty = false;
+  evidenceView.accessVersion += 1;
+  $("#evidence-retention-days").value = "";
   $("#evidence-policy-summary").textContent = "";
   $("#evidence-audit-note").textContent = "Each export contains up to 1,000 events, in order.";
   operationView.busy.clear();
@@ -1118,9 +1121,11 @@ async function refreshAll() {
 
 async function loadWorkspaceAccess() {
   if (!can("members.manage") || session.mode === "demo") return;
+  const version = ++evidenceView.accessVersion;
   const [members, audit, evidence] = await Promise.all([
     api("/api/workspace/members"), api("/api/workspace/audit?limit=50"), api("/api/evidence/policy")
   ]);
+  if (version !== evidenceView.accessVersion) return;
   $("#member-rows").innerHTML = members.items.map((member) => `
     <tr>
       <td><span class="customer-name">${escapeHtml(member.display_name)}</span><span class="subtext">${escapeHtml(member.username)} · ${escapeHtml(member.id)}</span></td>
@@ -1129,7 +1134,7 @@ async function loadWorkspaceAccess() {
     </tr>`).join("");
   $("#audit-rows").innerHTML = audit.items.map((event) => `
     <tr><td>${escapeHtml(runTimeLabel(event.created_at))}</td><td>${escapeHtml(event.action)}</td><td>${escapeHtml(event.user_id || "—")}</td><td>${escapeHtml(event.outcome)}</td><td>${escapeHtml(event.target || "—")}</td></tr>`).join("") || '<tr><td colspan="5" class="empty">No recorded activity.</td></tr>';
-  $("#evidence-retention-days").value = evidence.policy.retention_days;
+  if (!evidenceView.retentionDirty) $("#evidence-retention-days").value = evidence.policy.retention_days;
   $("#evidence-policy-summary").textContent = `${(evidence.policy.stored_bytes / 1024 / 1024).toFixed(2)} MiB stored of ${(evidence.policy.quota_bytes / 1024 / 1024).toFixed(0)} MiB. Changes apply to newly saved archives.`;
 }
 
@@ -1144,6 +1149,8 @@ async function manageEvidence(action, event) {
       const retention = Number($("#evidence-retention-days").value);
       if (!Number.isInteger(retention) || retention < 1 || retention > 365) throw new Error("Choose a retention period from 1 to 365 days.");
       await api("/api/evidence/policy", { method: "PUT", body: JSON.stringify({ retention_days: retention }) });
+      if (!currentScope(generation)) return;
+      if ($("#evidence-retention-days").value === String(retention)) evidenceView.retentionDirty = false;
       notice("Retention period saved for future archives.");
     } else if (action === "preview" || action === "prune") {
       if (action === "prune" && !evidenceView.prunePreview) return;
@@ -1236,6 +1243,7 @@ $("#ticket-status").addEventListener("change", () => loadTickets().catch(reportE
 $("#login-form").addEventListener("submit", signIn);
 $("#logout-button").addEventListener("click", signOut);
 $("#workspace-select").addEventListener("change", (event) => selectWorkspace(event.target.value));
+$("#evidence-retention-days").addEventListener("input", () => { evidenceView.retentionDirty = true; });
 $("#evidence-retention-form").addEventListener("submit", (event) => manageEvidence("policy", event));
 $("#evidence-prune-preview").addEventListener("click", () => manageEvidence("preview"));
 $("#evidence-prune-confirm").addEventListener("click", () => manageEvidence("prune"));

@@ -1,0 +1,226 @@
+"""Run the opt-in local webpage benchmark, independent of the authenticated worker."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+from pathlib import Path
+
+from playwright.async_api import async_playwright
+
+from .contracts import (
+    AgentTask,
+    CustomerFollowupCandidatesGoal,
+    CustomerLookupGoal,
+    CustomerSegmentGoal,
+    CustomerSupportOverviewGoal,
+    RunLimits,
+    TicketLookupGoal,
+)
+from .demo import DemoSandbox
+from .evaluation_data import EVALUATION_DATASET_IDS
+from .gateway import GatewayConfig, OpenAICompatibleGateway, without_model_api_key
+from .grader import DatabaseSnapshot, DemoReadOnlyGrader
+from .runtime import ReadOnlyAgent
+from .selection import FixedSelector
+from .trace import verify_journal, write_json
+from .webreader import PageReader
+
+TASKS = {
+    "followup": (
+        "至少 14 天未联系且仍有高优先级未结工单的客户",
+        CustomerFollowupCandidatesGoal(high_priority_only=True),
+    ),
+    "customers": (
+        "至少 14 天未联系的高优先级客户",
+        CustomerSegmentGoal(priority="high", inactive_days=14),
+    ),
+    "tickets": ("CUST-0005 的未结工单", TicketLookupGoal(customer_id="CUST-0005")),
+    "empty": ("查询 CUST-9999", CustomerLookupGoal(customer_id="CUST-9999")),
+    "overview": (
+        "CUST-0005 的客户和工单概览",
+        CustomerSupportOverviewGoal(customer_id="CUST-0005"),
+    ),
+    "lookup": ("查询 CUST-0016", CustomerLookupGoal(customer_id="CUST-0016")),
+}
+
+
+class WebSandbox(DemoSandbox):
+    _application = "browserops_demo.webdesk:app"
+
+
+def grade_sources(grader: DemoReadOnlyGrader, before: DatabaseSnapshot, path: Path) -> list[dict]:
+    """Check even the observed rows that were later filtered out of the final join."""
+    checks = []
+    for event in verify_journal(path):
+        if event["event"] != "observation":
+            continue
+        payload = event["payload"]
+        if not isinstance(payload, dict):
+            raise ValueError("invalid observation")
+        action = dict(payload["action"])
+        tool = action.pop("name")
+        schema = {
+            "crm.find_customers": CustomerSegmentGoal,
+            "crm.get_customer": CustomerLookupGoal,
+            "support.find_tickets": TicketLookupGoal,
+        }[tool]
+        observed = payload["result"]
+        grade = grader.grade(
+            schema.model_validate(action),
+            observed["rows"],
+            before=before,
+            answer_as_of=observed["as_of"],
+        )
+        checks.append({"tool": tool, **grade.to_dict()})
+    return checks
+
+
+async def run_demo(
+    directory: Path,
+    *,
+    task: str = "followup",
+    layout: str = "classic",
+    recover: bool = False,
+    dataset: str = "crm-support-v2",
+    model: str | None = None,
+) -> dict:
+    instruction, goal = TASKS[task]
+    request = AgentTask(task_id=task, instruction=instruction, goal=goal)
+    policy = (
+        OpenAICompatibleGateway(
+            GatewayConfig(
+                base_url="http://127.0.0.1:11434",
+                protocol="ollama",
+                model=model,
+                max_output_tokens=512,
+                timeout_seconds=90,
+                response_format="json_schema",
+            )
+        )
+        if model
+        else FixedSelector()
+    )
+    runner = ReadOnlyAgent(
+        policy, RunLimits(timeout_seconds=240, max_output_tokens=512), decision_mode="select"
+    )
+    if directory.exists() and any(directory.iterdir()):
+        raise FileExistsError("use an empty output directory")
+    with WebSandbox(directory / "fixture", dataset_id=dataset) as demo:
+        grader = DemoReadOnlyGrader(demo.database_path)
+        before = grader.capture()
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page(
+                    viewport={"width": 1320, "height": 870},
+                    java_script_enabled=False,
+                    service_workers="block",
+                    accept_downloads=False,
+                )
+                page.set_default_timeout(4500)
+                reader = PageReader(page, demo.origin, layout, directory, recover=recover)
+                await page.route("**/*", reader.route)
+                result = await runner.run(request, reader, artifact_dir=directory, grader=grader)
+            finally:
+                await browser.close()
+
+        checks = grade_sources(grader, before, directory / "events.jsonl")
+    status = result.status
+    if status == "verified" and (
+        len(checks) != result.tools_executed
+        or not all(c["passed"] for c in checks)
+        or reader.blocked_requests
+    ):
+        status = "source_verification_failed"
+    rows = (
+        [r.model_dump() for r in result.answer.rows]
+        if (status == "verified" and result.answer)
+        else []
+    )
+    links = {}
+    if isinstance(goal, CustomerFollowupCandidatesGoal):
+        for row in rows:
+            links[row["id"]] = [
+                record["id"]
+                for record in reader.records.values()
+                if record.get("customer_id") == row["id"]
+                and record["status"] == "open"
+                and (not goal.high_priority_only or record["priority"] == "high")
+            ]
+    report = {
+        "task": task,
+        "instruction": instruction,
+        "layout": layout,
+        "dataset": dataset,
+        "status": status,
+        "source_checks": checks,
+        "recovery_enabled": recover,
+        "recoveries": reader.recoveries,
+        "failure": reader.failure or result.error_code,
+        "results": rows,
+        "links": links,
+        "pages": len(reader.pages),
+        "source": {key: p["image"] for p in reader.pages for key in p["ids"]},
+        "selector": model or "fixed",
+        "inference_calls": result.model_calls if model else 0,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "elapsed_seconds": result.elapsed_seconds,
+    }
+    write_json(directory / "report.json", report)
+    return report
+
+
+def export_replay(directory: Path, report: dict) -> None:
+    """Embed only the synthetic run and recorded page images, never the fixture database."""
+    pages = json.loads((directory / "browser-evidence.json").read_text(encoding="utf8"))
+    images = {}
+    for item in pages + report["recoveries"]:
+        name = item["image"]
+        if Path(name).name != name or not name.endswith(".png"):
+            raise ValueError("invalid screenshot")
+        images[name] = base64.b64encode((directory / name).read_bytes()).decode("ascii")
+    data = json.dumps({"run": report, "pages": pages, "images": images}, ensure_ascii=False)
+    template = Path(__file__).with_name("webreplay.html").read_text(encoding="utf8")
+    output = template.replace("__RUN__", data.replace("<", r"\u003c"))
+    (directory / "replay.html").write_text(output, encoding="utf8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--recover", action="store_true", help="Try one visible reload link")
+    parser.add_argument(
+        "--layout", choices=["classic", "shifted", "gap", "transient"], default="classic"
+    )
+    parser.add_argument("--task", choices=TASKS, default="followup")
+    parser.add_argument("--dataset", choices=EVALUATION_DATASET_IDS, default="crm-support-v2")
+    parser.add_argument("--ollama", help="Installed local model for scoped tool selection")
+    args = parser.parse_args()
+    with without_model_api_key():
+        report = asyncio.run(
+            run_demo(
+                args.output,
+                layout=args.layout,
+                task=args.task,
+                dataset=args.dataset,
+                model=args.ollama,
+                recover=args.recover,
+            )
+        )
+    export_replay(args.output, report)
+    print(
+        json.dumps(
+            {k: v for k, v in report.items() if k not in {"results", "source", "source_checks"}},
+            ensure_ascii=False,
+        )
+    )
+    if report["status"] != "verified":
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

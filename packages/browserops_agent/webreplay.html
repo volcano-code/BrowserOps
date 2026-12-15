@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BrowserOps · 网页回放</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f7f8;color:#142f46;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif}
+header{background:#102c45;color:white;padding:16px 4%;display:flex;align-items:center;gap:20px}
+header b{font-size:21px;letter-spacing:-.7px}
+header span{color:#bed0df;font-size:14px}
+main{max-width:1580px;margin:24px auto;padding:0 4%}
+h1{font-size:clamp(21px,2vw,30px);line-height:1.4;margin:0 0 9px}
+p{margin:0 0 16px;color:#456074}
+section{display:grid;grid-template-columns:minmax(260px,26%) minmax(0,1fr);gap:24px}
+aside{padding:15px 20px;background:white;border:1px solid #d6e1e5;border-radius:10px;align-self:start}
+article{border-top:1px solid #dae4e8;padding:10px 0;display:flex;flex-wrap:wrap;gap:6px}
+strong{display:block;margin-bottom:12px}
+button{font:inherit;font-size:14px;background:white;border:1px solid #b7c8d0;color:#143e5c;border-radius:5px;padding:5px 9px;cursor:pointer}
+article button:first-child{font-weight:bold}
+button:hover{border-color:#007662}
+button[aria-pressed=true]{background:#006e65;color:white;border-color:#006e65}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:3px solid #e18830;outline-offset:2px}
+nav{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:0 0 10px}
+#label{margin-right:auto;font-size:15px;font-weight:600}
+figure{margin:0;min-width:0}
+img{display:block;width:100%;border-radius:7px}
+small{color:#536a7a;display:block;margin:10px 0}
+#verdict{margin-left:auto;color:#88e8cd}
+#verdict.stop{color:#ffcf9e}
+#focus{color:#006e65;font-weight:600}
+@media(max-width:840px){
+ section{display:flex;flex-direction:column;gap:10px}
+ aside{width:100%}
+ header{flex-wrap:wrap;gap:8px}
+ header span{font-size:12px}
+ article{display:inline-flex;flex-wrap:wrap;width:100%;padding:6px 0}
+ main{margin-top:15px}
+ #label{width:100%}
+ button{min-height:36px}
+}
+</style>
+<header><b>BrowserOps</b><span>合成 CRM 网页回放</span><b id="verdict"></b></header>
+<main>
+<h1 id="title"></h1>
+<p id="summary"></p>
+<section>
+<aside><strong id="results"></strong><div id="records"></div><small id="hint"></small></aside>
+<figure>
+<nav><span id="label" aria-live="polite"></span><button id="prev">上一张</button><button id="next">下一张</button></nav>
+<p id="focus"></p>
+<a id="open" target="_blank" rel="noopener"><img id="screen" alt="浏览器记录的页面"></a>
+<small>点击截图可查看原图。回放仅使用本次本地执行记录，网页操作由固定程序执行。</small>
+</figure>
+</section>
+</main>
+<script type="application/json" id="data">__RUN__</script>
+<script>
+const {run,pages,images}=JSON.parse(document.getElementById("data").textContent);
+const el=id=>document.getElementById(id), text=(id,t)=>el(id).textContent=t;
+const ok=run.status==="verified", frames=[];
+text("title",run.instruction);
+text("verdict",ok?"核验通过":"未完成");
+el("verdict").classList.toggle("stop",!ok);
+const desc=run.selector==="fixed"?"固定流程":run.selector+" 选择业务工具，共调用 "+run.inference_calls+" 次";
+text("summary",desc+"　·　已读 "+pages.length+" 页　·　"+run.elapsed_seconds.toFixed(2)+" 秒"+
+    (run.recoveries.length?"　·　已重载一次":""));
+text("results",ok?"结果共 "+run.results.length+" 条":"未交付部分结果");
+for(const page of pages){
+  const retry=run.recoveries.find(r=>r.view===page.view && r.page===page.page);
+  if(retry) frames.push({...retry,interrupted:true});
+  frames.push(page);
+}
+if(!ok) text("hint","停止原因　"+(run.failure||run.status));
+else if(!run.results.length) text("hint","已核对全部返回行，没有符合条件的记录。");
+else text("hint","选择客户或工单编号，可定位该记录所在的原始页面。");
+let current=0, blobUrl;
+function show(index,key=""){
+  if(index<0||index>=frames.length) return;
+  current=index;
+  const p=frames[index], table=p.view==="customers"?"客户名录":"工单记录";
+  text("label",table+"　第 "+p.page+" 页　·　截图 "+(index+1)+" / "+frames.length);
+  text("focus",p.interrupted?"加载中断，下一步重新读取本页":key?"本页第 "+(p.ids.indexOf(key)+1)+" 行　"+key:"");
+  if(blobUrl) URL.revokeObjectURL(blobUrl);
+  const raw=Uint8Array.from(atob(images[p.image]),c=>c.charCodeAt(0));
+  blobUrl=URL.createObjectURL(new Blob([raw],{type:"image/png"}));
+  el("screen").src=el("open").href=blobUrl;
+  el("prev").disabled=index===0;
+  el("next").disabled=index===frames.length-1;
+  for(const b of document.querySelectorAll("article button")) b.setAttribute("aria-pressed",String(b.textContent===key));
+}
+for(const row of run.results){
+  const group=document.createElement("article");
+  for(const id of [row.id,...(run.links[row.id]||[])]){
+    const b=document.createElement("button");
+    b.textContent=id;
+    b.onclick=()=>show(frames.findIndex(p=>p.image===run.source[id]),id);
+    group.append(b);
+  }
+  el("records").append(group);
+}
+el("prev").onclick=()=>show(current-1);
+el("next").onclick=()=>show(current+1);
+if(frames.length) show(0);
+else document.querySelector("figure").hidden=true;
+</script>
+</html>

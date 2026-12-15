@@ -7,7 +7,7 @@ import json
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import ValidationError
 
@@ -19,7 +19,7 @@ from .contracts import AgentAnswer, AgentDecision, AgentTask, Finish, RunLimits,
 from .gateway import GatewayError, ModelGateway, ModelUsage, OpenAICompatibleGateway
 from .grader import DemoReadOnlyGrader, GradeResult
 from .selection import SelectionError, build_selection_request, check_scope, parse_selection
-from .tools import ReadOnlyToolRegistry, ToolExecutionError
+from .tools import ToolExecutionError
 from .trace import RunJournal, write_json
 
 
@@ -62,6 +62,20 @@ def parse_decision(content: str) -> AgentDecision:
     return AgentDecision.model_validate(value)
 
 
+class ExecutionEvidence(Protocol):
+    @property
+    def blocked_requests(self) -> list[dict[str, str]]: ...
+
+    def evidence_json(self) -> str: ...
+
+
+class ReadTools(Protocol):
+    @property
+    def session(self) -> ExecutionEvidence: ...
+
+    async def execute(self, action: ToolAction) -> dict[str, object]: ...
+
+
 class ReadOnlyAgent:
     def __init__(
         self, gateway: ModelGateway, limits: RunLimits | None = None,
@@ -77,7 +91,7 @@ class ReadOnlyAgent:
     async def run(
         self,
         task: AgentTask,
-        tools: ReadOnlyToolRegistry,
+        tools: ReadTools,
         *,
         artifact_dir: str | Path,
         grader: DemoReadOnlyGrader | None = None,

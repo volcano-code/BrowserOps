@@ -15,6 +15,8 @@ import httpx
 class DemoSandbox:
     """Cloud/Linux test helper; not a security sandbox for untrusted applications."""
 
+    _application = "browserops_demo.app:app"
+
     def __init__(self, directory: str | Path, *, dataset_id: str = "crm-baseline-v1") -> None:
         self.directory = Path(directory).resolve()
         self.database_path = self.directory / "demo.sqlite3"
@@ -45,7 +47,7 @@ class DemoSandbox:
             with (self.directory / "server.log").open("wb") as log:
                 self._process = subprocess.Popen(
                     [
-                        sys.executable, "-m", "uvicorn", "browserops_demo.app:app",
+                        sys.executable, "-m", "uvicorn", self._application,
                         "--fd", str(listener.fileno()), "--log-level", "error", "--no-access-log",
                     ],
                     env=environment,

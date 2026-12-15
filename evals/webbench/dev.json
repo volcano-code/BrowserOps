@@ -1,0 +1,161 @@
+{
+  "split": "dev",
+  "cases": [
+    {
+      "task": {
+        "task_id": "D01",
+        "instruction": "客户和工单",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-2106"
+        }
+      },
+      "variant": "classic",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D02",
+        "instruction": "客户和工单二",
+        "goal": {
+          "kind": "customer_support_overview",
+          "customer_id": "CUST-2109"
+        }
+      },
+      "variant": "shifted",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D03",
+        "instruction": "查客户 2101",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-2101"
+        }
+      },
+      "variant": "classic",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D04",
+        "instruction": "中级客户",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "medium",
+          "inactive_days": 5
+        }
+      },
+      "variant": "classic",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D05",
+        "instruction": "回访",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "low",
+          "inactive_days": 8,
+          "min_open_tickets": 1,
+          "high_priority_only": false
+        }
+      },
+      "variant": "classic",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D06",
+        "instruction": "找工单",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": "CUST-2112",
+          "status": "closed"
+        }
+      },
+      "variant": "shifted",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D07",
+        "instruction": "查空",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-2901"
+        }
+      },
+      "variant": "classic",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D08",
+        "instruction": "高优先级回访",
+        "goal": {
+          "kind": "customer_followup_candidates",
+          "priority": "medium",
+          "inactive_days": 20,
+          "min_open_tickets": 1,
+          "high_priority_only": true
+        }
+      },
+      "variant": "shifted",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D09",
+        "instruction": "特定客户的未结工单",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": "CUST-2101",
+          "status": "open"
+        }
+      },
+      "variant": "classic",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D10",
+        "instruction": "低级客户",
+        "goal": {
+          "kind": "customer_segment",
+          "priority": "low",
+          "inactive_days": 8
+        }
+      },
+      "variant": "shifted",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D11",
+        "instruction": "查另一个客户",
+        "goal": {
+          "kind": "customer_lookup",
+          "customer_id": "CUST-2103"
+        }
+      },
+      "variant": "shifted",
+      "stop": false
+    },
+    {
+      "task": {
+        "task_id": "D12",
+        "instruction": "特定客户所有工单",
+        "goal": {
+          "kind": "ticket_lookup",
+          "customer_id": "CUST-2102",
+          "status": null
+        }
+      },
+      "variant": "shifted",
+      "stop": false
+    }
+  ],
+  "nonqueries": []
+}

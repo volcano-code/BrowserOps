@@ -26,7 +26,8 @@ from .grader import DatabaseSnapshot, DemoReadOnlyGrader
 from .runtime import ReadOnlyAgent
 from .selection import FixedSelector
 from .trace import verify_journal, write_json
-from .webreader import PageReader
+from .webreact import PagePlanner
+from .webreader import LAYOUTS, PageReader
 
 TASKS = {
     "followup": (
@@ -86,7 +87,11 @@ async def run_demo(
     recover: bool = False,
     dataset: str = "crm-support-v2",
     model: str | None = None,
+    react: bool = False,
+    history: int = 2,
 ) -> dict:
+    if react and (not model or recover):
+        raise ValueError("ReAct requires --ollama and uses its own recovery decisions")
     instruction, goal = TASKS[task]
     request = AgentTask(task_id=task, instruction=instruction, goal=goal)
     policy = (
@@ -108,6 +113,7 @@ async def run_demo(
     )
     if directory.exists() and any(directory.iterdir()):
         raise FileExistsError("use an empty output directory")
+    planner = PagePlanner(request, policy, directory, history=history) if react else None
     with WebSandbox(directory / "fixture", dataset_id=dataset) as demo:
         grader = DemoReadOnlyGrader(demo.database_path)
         before = grader.capture()
@@ -121,7 +127,9 @@ async def run_demo(
                     accept_downloads=False,
                 )
                 page.set_default_timeout(4500)
-                reader = PageReader(page, demo.origin, layout, directory, recover=recover)
+                reader = PageReader(
+                    page, demo.origin, layout, directory, recover=recover, planner=planner
+                )
                 await page.route("**/*", reader.route)
                 result = await runner.run(request, reader, artifact_dir=directory, grader=grader)
             finally:
@@ -150,6 +158,13 @@ async def run_demo(
                 and record["status"] == "open"
                 and (not goal.high_priority_only or record["priority"] == "high")
             ]
+    planning = planner.close(status) if planner else None
+
+    def total(usage: int | None, key: str) -> int | None:
+        if usage is None or (planning and planning[key] is None):
+            return None
+        return usage + (planning[key] if planning else 0)
+
     report = {
         "task": task,
         "instruction": instruction,
@@ -157,17 +172,21 @@ async def run_demo(
         "dataset": dataset,
         "status": status,
         "source_checks": checks,
-        "recovery_enabled": recover,
+        "recovery_enabled": recover or react,
+        "mode": "react" if react else "rules" if recover else "fixed",
         "recoveries": reader.recoveries,
-        "failure": reader.failure or result.error_code,
+        "failure": reader.failure or (planner and planner.failure) or result.error_code,
+        "planning": planning,
         "results": rows,
         "links": links,
         "pages": len(reader.pages),
         "source": {key: p["image"] for p in reader.pages for key in p["ids"]},
         "selector": model or "fixed",
-        "inference_calls": result.model_calls if model else 0,
-        "input_tokens": result.input_tokens,
-        "output_tokens": result.output_tokens,
+        "inference_calls": result.model_calls + (len(planner.steps) if planner else 0)
+        if model
+        else 0,
+        "input_tokens": total(result.input_tokens, "input_tokens"),
+        "output_tokens": total(result.output_tokens, "output_tokens"),
         "elapsed_seconds": result.elapsed_seconds,
     }
     write_json(directory / "report.json", report)
@@ -192,14 +211,18 @@ def export_replay(directory: Path, report: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--recover", action="store_true", help="Try one visible reload link")
     parser.add_argument(
-        "--layout", choices=["classic", "shifted", "gap", "transient"], default="classic"
+        "--recover", action="store_true", help="Use the rule-based recovery and page size policy"
     )
+    parser.add_argument("--layout", choices=LAYOUTS, default="classic")
     parser.add_argument("--task", choices=TASKS, default="followup")
     parser.add_argument("--dataset", choices=EVALUATION_DATASET_IDS, default="crm-support-v2")
     parser.add_argument("--ollama", help="Installed local model for scoped tool selection")
+    parser.add_argument("--react", action="store_true", help="Ask Ollama at each page decision")
+    parser.add_argument("--history", type=int, default=2, help="Recent page decisions, 0-40")
     args = parser.parse_args()
+    if args.react and (not args.ollama or args.recover):
+        parser.error("--react requires --ollama and is incompatible with --recover")
     with without_model_api_key():
         report = asyncio.run(
             run_demo(
@@ -209,12 +232,18 @@ def main() -> None:
                 dataset=args.dataset,
                 model=args.ollama,
                 recover=args.recover,
+                react=args.react,
+                history=args.history,
             )
         )
     export_replay(args.output, report)
     print(
         json.dumps(
-            {k: v for k, v in report.items() if k not in {"results", "source", "source_checks"}},
+            {
+                k: v
+                for k, v in report.items()
+                if k not in {"results", "source", "source_checks", "planning"}
+            },
             ensure_ascii=False,
         )
     )

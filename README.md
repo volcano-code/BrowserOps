@@ -6,7 +6,7 @@
 
 ![在工作台核对客户级别、联系时间和工单筛选条件](docs/intent-preview-zh.png)
 
-[R19 网页实操与离线回放](docs/ROUND19.md) · [多模型对照与工具约束](docs/ROUND18.md) · [中文演示与评测](docs/ROUND17.md) · [业务与运行时架构](docs/ARCHITECTURE.md) · [本地模型配置](docs/ROUND14-15.md) · [三方案复现](docs/ROUND16.md)
+[R20 页面级 ReAct 与纠错对照](docs/ROUND20.md) · [R19 网页实操与离线回放](docs/ROUND19.md) · [多模型对照与工具约束](docs/ROUND18.md) · [中文演示与评测](docs/ROUND17.md) · [业务与运行时架构](docs/ARCHITECTURE.md) · [本地模型配置](docs/ROUND14-15.md) · [三方案复现](docs/ROUND16.md)
 
 ```mermaid
 flowchart LR

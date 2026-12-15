@@ -40,18 +40,25 @@ small{color:#536a7a;display:block;margin:10px 0}
  #label{width:100%}
  button{min-height:36px}
 }
+#decisions { margin-top:16px; border-top:1px solid #dae4e8; padding-top:14px }
+#decisions button { display:block; width:100%; text-align:left; margin:5px 0; font-size:13px }
+#decisions button[aria-pressed=true] { background:#153b56 }
+#stepList { margin:0 0 12px; padding-left:0; list-style:none }
+#stepList li { border-left:3px solid #008170; margin:5px 0; padding:4px 12px; background:#e1f1ed }
+#stepList .rejected { border-color:#a74116; background:#fff0e4 }
+#stepList small { margin:1px 0; font-size:12px }
 </style>
 <header><b>BrowserOps</b><span>合成 CRM 网页回放</span><b id="verdict"></b></header>
 <main>
 <h1 id="title"></h1>
 <p id="summary"></p>
 <section>
-<aside><strong id="results"></strong><div id="records"></div><small id="hint"></small></aside>
+<aside><strong id="results"></strong><div id="records"></div><small id="hint"></small><div id="decisions" hidden></div></aside>
 <figure>
 <nav><span id="label" aria-live="polite"></span><button id="prev">上一张</button><button id="next">下一张</button></nav>
-<p id="focus"></p>
+<p id="focus"></p><ol id="stepList"></ol>
 <a id="open" target="_blank" rel="noopener"><img id="screen" alt="浏览器记录的页面"></a>
-<small>点击截图可查看原图。回放仅使用本次本地执行记录，网页操作由固定程序执行。</small>
+<small id="caption"></small>
 </figure>
 </section>
 </main>
@@ -63,9 +70,12 @@ const ok=run.status==="verified", frames=[];
 text("title",run.instruction);
 text("verdict",ok?"核验通过":"未完成");
 el("verdict").classList.toggle("stop",!ok);
-const desc=run.selector==="fixed"?"固定流程":run.selector+" 选择业务工具，共调用 "+run.inference_calls+" 次";
+const plan=run.planning;
+const desc=plan?run.selector+" · ReAct":run.selector==="fixed"?(run.mode==="rules"?"规则恢复":"固定流程"):run.selector+" 选择业务工具";
 text("summary",desc+"　·　已读 "+pages.length+" 页　·　"+run.elapsed_seconds.toFixed(2)+" 秒"+
-    (run.recoveries.length?"　·　已重载一次":""));
+    (run.inference_calls?"　·　模型调用 "+run.inference_calls+" 次":"")+
+    (run.recoveries.length?"　·　尝试恢复 "+run.recoveries.length+" 次":""));
+text("caption","点击截图可查看原图。"+(plan?"模型从当前可用操作中选择，程序校验范围后执行。记录来自本次本地运行。":"回放仅使用本次本地执行记录，网页操作由固定程序执行。"));
 text("results",ok?"结果共 "+run.results.length+" 条":"未交付部分结果");
 for(const page of pages){
   const retry=run.recoveries.find(r=>r.view===page.view && r.page===page.page);
@@ -81,7 +91,22 @@ function show(index,key=""){
   current=index;
   const p=frames[index], table=p.view==="customers"?"客户名录":"工单记录";
   text("label",table+"　第 "+p.page+" 页　·　截图 "+(index+1)+" / "+frames.length);
-  text("focus",p.interrupted?"加载中断，下一步重新读取本页":key?"本页第 "+(p.ids.indexOf(key)+1)+" 行　"+key:"");
+  text("focus",p.interrupted?(p.reason==="filters"?"筛选条件被重置，重新应用已确认的条件":"加载中断，下一步重新读取本页"):key?"本页第 "+(p.ids.indexOf(key)+1)+" 行　"+key:"");
+  el("stepList").replaceChildren();
+  for(const step of plan?.steps||[]){
+    if(frameOf(step)!==index) continue;
+    const line=document.createElement("li"), info=document.createElement("small");
+    const label=step.observation.controls[step.action]||"无效操作";
+    const blocked=step.outcome!=="accepted";
+    if(blocked) line.className="rejected";
+    line.textContent="第 "+step.step+" 步　"+label+(blocked?" · 未执行":"")+
+      (step.feedback?" · 根据反馈重新选择":"");
+    const reason=step.outcome.startsWith("Detail fields")?"缺少问题摘要和创建日期，不能翻页。":"";
+    info.textContent=reason+" 已覆盖 "+step.observation.covered_rows+" 条　保留 "+step.kept+" 步历史　输入 "+(step.usage?.input_tokens??"未知")+" tokens";
+    line.append(info);
+    el("stepList").append(line);
+  }
+  for(const b of document.querySelectorAll("#decisions button")) b.setAttribute("aria-pressed",String(Number(b.dataset.index)===index));
   if(blobUrl) URL.revokeObjectURL(blobUrl);
   const raw=Uint8Array.from(atob(images[p.image]),c=>c.charCodeAt(0));
   blobUrl=URL.createObjectURL(new Blob([raw],{type:"image/png"}));
@@ -89,6 +114,29 @@ function show(index,key=""){
   el("prev").disabled=index===0;
   el("next").disabled=index===frames.length-1;
   for(const b of document.querySelectorAll("article button")) b.setAttribute("aria-pressed",String(b.textContent===key));
+}
+function frameOf(step){
+  const o=step.observation;
+  return frames.findIndex(f=>f.view===o.view && f.page===o.page && Boolean(o.problem)===Boolean(f.interrupted));
+}
+if(plan){
+  const track=el("decisions");
+  track.hidden=false;
+  const title=document.createElement("strong");
+  title.textContent="页面决策 · "+plan.calls+" 次";
+  track.append(title);
+  for(const s of plan.steps){
+    const o=s.observation, i=frameOf(s);
+    if(i<0||!(o.problem||s.action==="stop"||s.outcome!=="accepted"||s.action==="expand")) continue;
+    const b=document.createElement("button");
+    b.textContent="第 "+s.step+" 步　"+(s.outcome!=="accepted"?"拦截并重新选择":o.controls[s.action]);
+    b.dataset.index=i;
+    b.onclick=()=>show(i);
+    track.append(b);
+  }
+  const memo=document.createElement("small");
+  memo.textContent="每次保留最近 "+plan.history+" 步，累计进度单独保存。页面决策输入 "+(plan.input_tokens??"未知")+" tokens。";
+  track.append(memo);
 }
 for(const row of run.results){
   const group=document.createElement("article");

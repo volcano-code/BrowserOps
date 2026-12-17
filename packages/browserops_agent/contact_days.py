@@ -47,6 +47,14 @@ def contact_bound(
             return "unsupported"
         days = n * (7 if match[3] in ("周", "星期") else 1)
         limits.add(days + int(match[1] in ("超过", "大于")))
+    # Inclusive suffixes must qualify the contact interval, not a ticket age.
+    for match in re.finditer(
+        rf"(?<![0-9.负-]){_PERIOD}(?:或更久|及以上|或以上)(?:没有|没|未)联系", text
+    ):
+        try:
+            limits.add(number(match[1]) * (7 if match[2] in ("周", "星期") else 1))
+        except ValueError:
+            return "unsupported"
     if len(limits) > 1:
         return "unsupported"
     if limits:

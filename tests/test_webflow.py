@@ -163,3 +163,41 @@ def test_no_answer_labels_allowed_in_visible_inputs(tmp_path):
     file.write_text(json.dumps([{**case, "goal": LOOKUP}]))
     with pytest.raises(ValueError):
         inputs(file)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("至少五周没联系", 35),
+        ("八天或更久没有联系的客户", 8),
+        ("三周及以上未联系", 21),
+        ("已有 12 天或以上未联系的客户", 12),
+        ("工单积压 9 天或更久，客户联系时间不限", None),
+        ("查联系记录，超过 9 天", 10),
+    ],
+)
+def test_inclusive_contact_suffix(text, expected):
+    from browserops_agent.contact_days import contact_bound
+
+    assert contact_bound(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,answer,status",
+    [
+        ("给我她名下还没结的工单", "CUST-0016", "open"),
+        ("查 CUST-0016 名下未结的工单", None, "open"),
+        ("列出 CUST-0016 的未关闭工单", None, "open"),
+        ("查 CUST-0016 的已结和未结工单", None, None),
+        ("CUST-0016 所有工单，包括未结工单", None, None),
+        ("排除 CUST-0016 的未结工单", None, None),
+        ("不要只给我未结的工单，客户 CUST-0016", None, None),
+        ("查 CUST-0016 的未结工单", "改成不限状态", None),
+    ],
+)
+async def test_do_not_drop_or_invent_open_filter(text, answer, status):
+    from browserops_agent.intent import parse_intent
+
+    fake = Replies(("execute", dict(kind="ticket_lookup", customer_id="CUST-0016", status=None)))
+    decision = await parse_intent(text, fake, clarification=answer)
+    assert decision.goal.status == status

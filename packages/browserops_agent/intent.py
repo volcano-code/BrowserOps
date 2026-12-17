@@ -9,7 +9,13 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, PrivateAttr, StringConstraints, model_validator
 
 from .contact_days import contact_bound
-from .contracts import CustomerFollowupCandidatesGoal, CustomerSegmentGoal, Goal, StrictModel
+from .contracts import (
+    CustomerFollowupCandidatesGoal,
+    CustomerSegmentGoal,
+    Goal,
+    StrictModel,
+    TicketLookupGoal,
+)
 from .gateway import (
     ModelGateway,
     ModelReply,
@@ -322,6 +328,22 @@ async def request_intent(
             )
             decision._guard_reason = "unsupported_ticket_count"
     goal = decision.goal
+    if isinstance(goal, TicketLookupGoal) and goal.status is None:
+        # A bare ID supplied in reply to a clarification must not erase an explicit
+        # open-only request. Never reinterpret exclusions, alternatives or revisions.
+        wording = re.sub(r"\s+", "", instruction)
+        if (
+            (not clarification or re.fullmatch(r"CUST-[0-9]{4}", clarification.strip(), re.I))
+            and re.search(r"(?:未结|没结|未关闭|没关闭)的?工单", wording)
+            and not re.search(
+                r"已结|已关|办结|已完成|关闭的和|所有|全部|不限|不分|包括|包含|排除|除外"
+                r"|不含|不要|不查|不看|不是|并非|除了|去掉|非未|或者|还是|只要.*也|更改|改为",
+                wording,
+            )
+        ):
+            corrected = goal.model_copy(update={"status": "open"})
+            decision = decision.model_copy(update={"goal": corrected})
+            decision._ticket_adjustment = "restore_open_status"
     if isinstance(goal, (CustomerSegmentGoal, CustomerFollowupCandidatesGoal)):
         text = "。".join(data.values())
         bound = contact_bound(text)

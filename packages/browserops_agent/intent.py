@@ -186,6 +186,25 @@ def _ticket_scope(
         r"普通(?:工单|单)?也(?:计数|算|计入|包括)|工单(?:优先级|级别|等级)不限"
         r"|不限工单(?:优先级|级别|等级)|任意级别(?:的)?未结工单", text,
     )
+    only_high = re.search(
+        r"只(?:计入|统计|计|算|看)高优先级(?:的)?(?:未结|未关闭)?工单", text,
+    )
+    if only_high and not includes and not re.search(
+        r"不(?:是|要|仅|只)|并非|是否|排除|除外|不确定|吗|么|[?？]", text,
+    ):
+        # Only a standalone counting clause may remove an invented customer tier.
+        rest = text[:only_high.start()] + text[only_high.end():]
+        updates: dict[str, object] = {"high_priority_only": True}
+        if goal.priority is not None and not re.search(
+            r"[高中低]|优先级|级别|等级|重点|大客户|VIP", rest, re.I,
+        ):
+            updates["priority"] = None
+        decision = decision.model_copy(update={"goal": goal.model_copy(update=updates)})
+        if "priority" in updates:
+            decision._priority_adjustment = {"proposed": goal.priority, "applied": None}
+        if not goal.high_priority_only:
+            decision._ticket_adjustment = "only_high_priority"
+        return decision
     if includes:
         restricted = re.search(
             r"高优先级(?:的)?(?:未结|未关闭)?工单|工单(?:优先级|级别|等级)(?:必须)?为?高"
@@ -277,12 +296,31 @@ async def request_intent(
         if len(candidates) > 1 and answer in candidates:
             supplied = {answer}
         selected = getattr(decision.goal, "customer_id", None)
-        if supplied != ({selected} if selected is not None else set()):
+        refers_to_one = re.search(
+            r"(?<!其)[他她它](?:的|名下|那边)|(?:这|那|该|上一个|上一位)(?:一?[位个家])?客户"
+            r"|(?:这个|那位)人(?:的|名下)", re.sub(r"\s+", "", instruction),
+        )
+        if (not supplied and refers_to_one) or supplied != (
+            {selected} if selected is not None else set()
+        ):
             decision = IntentDecision(
                 action="clarify", goal=None, missing_fields=["customer_id"],
                 message="请确认要查询的单个客户编号（CUST- 加四位数字）。",
             )
             decision._guard_reason = "unbound_customer"
+    if decision.goal is not None:
+        scoped_text = re.sub(r"\s+", "", "。".join(data.values()))
+        unsupported_count = re.search(
+            r"(?:恰好?|刚好|正好|(?<!不)少于|不足|至多|最多|不超过)(?:有|是|为)?"
+            r"[0-9零一二两三四五六七八九十百]+(?:[张条]|个(?=(?:未结|高优先级)?工单))",
+            scoped_text,
+        )
+        if "工单" in scoped_text and unsupported_count:
+            decision = IntentDecision(
+                action="unsupported", goal=None, missing_fields=[],
+                message="目前只支持按未结工单数量下限筛选，无法精确匹配数量或限制上限。",
+            )
+            decision._guard_reason = "unsupported_ticket_count"
     goal = decision.goal
     if isinstance(goal, (CustomerSegmentGoal, CustomerFollowupCandidatesGoal)):
         text = "。".join(data.values())

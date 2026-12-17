@@ -11,10 +11,11 @@ from typing import Never
 from playwright.async_api import Error, Locator, Page, Route
 
 from .contracts import CustomerRow, FindCustomers, FindTickets, GetCustomer, TicketRow, ToolAction
+from .grounding import Grounder
 from .tools import ToolExecutionError
 from .webreact import PagePlanner
 
-LAYOUTS = ("classic", "shifted", "gap", "transient", "drift", "adaptive", "mixed")
+LAYOUTS = ("classic", "shifted", "gap", "transient", "drift", "adaptive", "mixed", "semantic")
 
 # Page semantics are deliberately independent of the server implementation.
 FIELDS = {
@@ -71,11 +72,13 @@ class PageReader:
         *,
         recover: bool = False,
         planner: PagePlanner | None = None,
+        grounder: Grounder | None = None,
     ):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", origin):
             raise ValueError("local demo required")
         if layout not in LAYOUTS:
             raise ValueError("unsupported layout")
+        self.grounder = grounder
         self.planner = planner
         self.recover = recover
         self.recoveries: list[dict] = []
@@ -207,7 +210,23 @@ class PageReader:
             table = page.get_by_role("table", name=title)
             headings = await table.get_by_role("columnheader").all_inner_texts()
             cells = await table.get_by_role("cell").all_inner_texts()
-            rows = parse_rows(headings, cells, tickets)
+            resolved = headings
+            if self.grounder:
+                expected_fields = (
+                    ["工单编号", "客户编号", "问题摘要", "工单优先级", "工单状态", "创建日期"]
+                    if tickets
+                    else [
+                        "客户编号",
+                        "客户名称",
+                        "客户优先级",
+                        "上次联系",
+                        "负责人",
+                        "客户状态",
+                        "联系邮箱",
+                    ]
+                )
+                resolved = await self.grounder.headers(view, table, headings, expected_fields)
+            rows = parse_rows(resolved, cells, tickets)
             if not rows and (total or last != 1):
                 self.stop("empty_incomplete_page")
             for row in rows:
@@ -224,11 +243,16 @@ class PageReader:
                     "image": image,
                     "ids": [r["id"] for r in rows],
                     "fields": headings,
+                    "resolved_fields": resolved,
                     "opened_details": opened,
                     "filter": action.model_dump(mode="json"),
                 }
             )
             self.stage = "pagination"
+            if self.grounder and current < last and not await more.count():
+                links = page.locator("footer").get_by_role("link")
+                if await links.count():
+                    more = await self.grounder.control(page, view, "next")
             await self._confirm_progress(state, more, current, last, total, seen)
             if current == last:
                 if len(seen) != total or await more.count():
@@ -334,10 +358,17 @@ class PageReader:
         tickets = state["view"] == "tickets"
         details = page.get_by_role("link", name="查看本页工单详情")
         more = page.get_by_role("link", name=re.compile("^(下一页|继续浏览)$"))
+        if self.grounder and tickets and not await details.count():
+            table = page.get_by_role("table", name="工单记录")
+            if (
+                await table.get_by_role("columnheader").count() < 6
+                and await table.get_by_role("cell").count()
+            ):
+                details = await self.grounder.control(page, "tickets", "details")
         opened = tickets and await details.count() == 1
         if opened:
             if planner:
-                controls = {"details": "查看本页工单详情", "stop": "停止"}
+                controls = {"details": await details.inner_text(), "stop": "停止"}
                 if await more.count() == 1:
                     controls["next"] = await more.inner_text()
                 decision = await planner.choose(

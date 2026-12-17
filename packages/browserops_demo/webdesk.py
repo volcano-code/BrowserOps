@@ -81,7 +81,9 @@ def cell(field: str, value: str) -> str:
 
 @app.get("/desk/{layout}/{view}", response_class=HTMLResponse)
 def desk(
-    layout: Literal["classic", "shifted", "gap", "transient", "adaptive", "drift", "mixed"],
+    layout: Literal[
+        "classic", "shifted", "gap", "transient", "adaptive", "drift", "mixed", "semantic"
+    ],
     view: Literal["customers", "tickets"],
     customer: str = Query("", pattern=r"^(CUST-[0-9]{4})?$"),
     priority: Literal["", "high", "medium", "low"] = "",
@@ -129,6 +131,9 @@ def desk(
     if layout == "shifted":
         columns = columns[1:3] + columns[:1] + columns[3:][::-1]
     heads = "".join(f'<th scope="col">{LABELS[view][k]}</th>' for k in columns)
+    if layout == "semantic":
+        heads = heads.replace("客户编号", "客户代码")
+        detail_link = detail_link.replace("查看本页工单详情", "展开此页明细")
     body = "".join(
         "<tr>" + "".join(cell(k, row[k]) for k in columns) + "</tr>"
         for row in rows[start : start + page_size]

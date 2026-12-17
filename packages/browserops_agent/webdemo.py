@@ -23,6 +23,7 @@ from .demo import DemoSandbox
 from .evaluation_data import EVALUATION_DATASET_IDS
 from .gateway import GatewayConfig, OpenAICompatibleGateway, without_model_api_key
 from .grader import DatabaseSnapshot, DemoReadOnlyGrader
+from .grounding import Grounder, TextResolver
 from .runtime import ReadOnlyAgent
 from .selection import FixedSelector
 from .trace import verify_journal, write_json
@@ -89,7 +90,10 @@ async def run_demo(
     model: str | None = None,
     react: bool = False,
     history: int = 2,
+    hybrid: bool = False,
 ) -> dict:
+    if hybrid and (not model or react):
+        raise ValueError("Hybrid requires a local model and uses rule recovery")
     if react and (not model or recover):
         raise ValueError("ReAct requires --ollama and uses its own recovery decisions")
     instruction, goal = TASKS[task]
@@ -109,11 +113,14 @@ async def run_demo(
         else FixedSelector()
     )
     runner = ReadOnlyAgent(
-        policy, RunLimits(timeout_seconds=240, max_output_tokens=512), decision_mode="select"
+        FixedSelector() if hybrid else policy,
+        RunLimits(timeout_seconds=240, max_output_tokens=512),
+        decision_mode="select",
     )
     if directory.exists() and any(directory.iterdir()):
         raise FileExistsError("use an empty output directory")
     planner = PagePlanner(request, policy, directory, history=history) if react else None
+    grounder = Grounder(TextResolver(policy), directory, capture=True) if hybrid else None
     with WebSandbox(directory / "fixture", dataset_id=dataset) as demo:
         grader = DemoReadOnlyGrader(demo.database_path)
         before = grader.capture()
@@ -128,7 +135,13 @@ async def run_demo(
                 )
                 page.set_default_timeout(4500)
                 reader = PageReader(
-                    page, demo.origin, layout, directory, recover=recover, planner=planner
+                    page,
+                    demo.origin,
+                    layout,
+                    directory,
+                    recover=recover or hybrid,
+                    planner=planner,
+                    grounder=grounder,
                 )
                 await page.route("**/*", reader.route)
                 result = await runner.run(request, reader, artifact_dir=directory, grader=grader)
@@ -159,11 +172,12 @@ async def run_demo(
                 and (not goal.high_priority_only or record["priority"] == "high")
             ]
     planning = planner.close(status) if planner else None
+    grounding = grounder.close(status) if grounder else {}
 
     def total(usage: int | None, key: str) -> int | None:
         if usage is None or (planning and planning[key] is None):
             return None
-        return usage + (planning[key] if planning else 0)
+        return usage + (planning[key] if planning else 0) + grounding.get(key, 0)
 
     report = {
         "task": task,
@@ -172,17 +186,23 @@ async def run_demo(
         "dataset": dataset,
         "status": status,
         "source_checks": checks,
-        "recovery_enabled": recover or react,
-        "mode": "react" if react else "rules" if recover else "fixed",
+        "recovery_enabled": recover or react or hybrid,
+        "grounding": grounding,
+        "mode": "hybrid" if hybrid else "react" if react else "rules" if recover else "fixed",
         "recoveries": reader.recoveries,
-        "failure": reader.failure or (planner and planner.failure) or result.error_code,
+        "failure": reader.failure
+        or grounding.get("error")
+        or (planner and planner.failure)
+        or result.error_code,
         "planning": planning,
         "results": rows,
         "links": links,
         "pages": len(reader.pages),
         "source": {key: p["image"] for p in reader.pages for key in p["ids"]},
         "selector": model or "fixed",
-        "inference_calls": result.model_calls + (len(planner.steps) if planner else 0)
+        "inference_calls": grounding["calls"]
+        if hybrid
+        else result.model_calls + (len(planner.steps) if planner else 0)
         if model
         else 0,
         "input_tokens": total(result.input_tokens, "input_tokens"),
@@ -202,7 +222,38 @@ def export_replay(directory: Path, report: dict) -> None:
         if Path(name).name != name or not name.endswith(".png"):
             raise ValueError("invalid screenshot")
         images[name] = base64.b64encode((directory / name).read_bytes()).decode("ascii")
-    data = json.dumps({"run": report, "pages": pages, "images": images}, ensure_ascii=False)
+    unread = []
+    if report.get("status") != "verified":
+        # An unreadable first page can be captured before the schema check stops the run.
+        for view in ("customers", "tickets"):
+            for path in sorted(directory.glob(f"{view}-[0-9][0-9].png")):
+                if path.name in images or path.is_symlink() or not path.is_file():
+                    continue
+                images[path.name] = base64.b64encode(path.read_bytes()).decode("ascii")
+                unread.append(
+                    dict(view=view, page=int(path.stem[-2:]), image=path.name, unread=True)
+                )
+    resolutions = []
+    if report.get("grounding"):
+        events = verify_journal(directory / "grounding" / "events.jsonl")
+        if events[-1]["sha256"] != report["grounding"]["trace_sha256"]:
+            raise ValueError("inconsistent grounding evidence")
+        for event in events:
+            payload = event["payload"]
+            if isinstance(payload, dict) and event["event"] == "request":
+                resolutions.append(
+                    {
+                        "target": payload["target"],
+                        "view": payload["view"],
+                        "candidates": {o["key"]: o["text"] for o in payload["options"]},
+                    }
+                )
+            if isinstance(payload, dict) and event["event"] == "choice":
+                resolutions[-1]["choice"] = payload["choice"]
+    data = json.dumps(
+        {"run": report, "pages": pages, "images": images, "matches": resolutions, "unread": unread},
+        ensure_ascii=False,
+    )
     template = Path(__file__).with_name("webreplay.html").read_text(encoding="utf8")
     output = template.replace("__RUN__", data.replace("<", r"\u003c"))
     (directory / "replay.html").write_text(output, encoding="utf8")
@@ -220,7 +271,14 @@ def main() -> None:
     parser.add_argument("--ollama", help="Installed local model for scoped tool selection")
     parser.add_argument("--react", action="store_true", help="Ask Ollama at each page decision")
     parser.add_argument("--history", type=int, default=2, help="Recent page decisions, 0-40")
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Use rules first and ask a local model about unmatched controls",
+    )
     args = parser.parse_args()
+    if args.hybrid and (not args.ollama or args.react):
+        parser.error("--hybrid requires --ollama and is incompatible with --react")
     if args.react and (not args.ollama or args.recover):
         parser.error("--react requires --ollama and is incompatible with --recover")
     with without_model_api_key():
@@ -233,6 +291,7 @@ def main() -> None:
                 model=args.ollama,
                 recover=args.recover,
                 react=args.react,
+                hybrid=args.hybrid,
                 history=args.history,
             )
         )

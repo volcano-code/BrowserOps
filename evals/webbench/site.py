@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -36,7 +37,7 @@ class BenchServer(DemoSandbox):
 
 def _seed(path: Path, split: str) -> None:
     """Replace only a new benchmark server's synthetic contents before accepting traffic."""
-    base = 2100 if split == "dev" else 4100
+    base = {"dev": 2100, "heldout": 4100, "transfer": 6100}[split]
     customers = []
     tickets = []
     for i in range(1, 37):
@@ -89,7 +90,7 @@ def _seed(path: Path, split: str) -> None:
 async def lifespan(app: FastAPI):
     path = Path(os.environ["BROWSEROPS_DEMO_DB_PATH"])
     if (
-        path.parent.name not in ("dev", "heldout")
+        path.parent.name not in ("dev", "heldout", "transfer")
         or os.environ.get("BROWSEROPS_AUTH_MODE") != "demo"
     ):
         raise ValueError("requires a fresh benchmark fixture")
@@ -155,7 +156,9 @@ async def render(
     html = page_at(params)
     changed = False
     if submitted:
-        if variant == "columns":
+        if variant == "transfer":
+            html = transfer(html, json.loads(request.headers["x-presentation"]))
+        elif variant == "columns":
             html = permute(html)
         elif variant == "head":
             html = html.replace(">客户编号</th>", ">客户代码</th>")
@@ -174,3 +177,17 @@ async def render(
             html = re.sub(r'<a href="[^"]+">下一页</a>', "", html)
         changed = html != page_at(params)
     return HTMLResponse(html, headers={"x-changed": "1" if changed else "0"})
+
+
+def transfer(html: str, substitutions: dict[str, str]) -> str:
+    """Vary only the fixture presentation. Never insert markup from the test data."""
+    html = permute(html)
+    for label, value in substitutions.items():
+        if label == "duplicate":
+            continue
+        for end in ("th", "a"):
+            html = html.replace(f">{escape(label)}</{end}>", f">{escape(value)}</{end}>")
+    if "duplicate" in substitutions:
+        html = html.replace("</footer>", '<a href="?page=1">更多选项</a></footer>')
+    # Keep an unrelated, visible link in the candidate set even on single-page views.
+    return html.replace("</footer>", '<a href="?page=1">返回起始页</a></footer>')

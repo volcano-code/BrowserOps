@@ -6,7 +6,9 @@
 
 ![在工作台核对客户级别、联系时间和工单筛选条件](docs/intent-preview-zh.png)
 
-[R21 配对评测与消融](docs/ROUND21.md) · [R20 页面级 ReAct 与纠错对照](docs/ROUND20.md) · [R19 网页实操与离线回放](docs/ROUND19.md) · [多模型对照与工具约束](docs/ROUND18.md) · [中文演示与评测](docs/ROUND17.md) · [业务与运行时架构](docs/ARCHITECTURE.md) · [本地模型配置](docs/ROUND14-15.md) · [三方案复现](docs/ROUND16.md)
+**网页演示**　把“客户编号”换成“客户代码”后，Agent 从当前表头中重新定位字段。遇到重复表头会停止。可离线回放每条结果的来源截图和模型选择。[运行演示与检查失败案例](docs/ROUND22.md)
+
+[R22 语义定位与视觉对照](docs/ROUND22.md) · [R21 配对评测与消融](docs/ROUND21.md) · [R20 页面级 ReAct 与纠错对照](docs/ROUND20.md) · [R19 网页实操与离线回放](docs/ROUND19.md) · [多模型对照与工具约束](docs/ROUND18.md) · [中文演示与评测](docs/ROUND17.md) · [业务与运行时架构](docs/ARCHITECTURE.md) · [本地模型配置](docs/ROUND14-15.md) · [三方案复现](docs/ROUND16.md)
 
 ```mermaid
 flowchart LR

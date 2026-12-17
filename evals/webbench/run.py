@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from playwright.async_api import Browser, async_playwright
 from browserops_agent.contracts import AgentTask, RunLimits
 from browserops_agent.gateway import GatewayConfig, OpenAICompatibleGateway, without_model_api_key
 from browserops_agent.grader import DemoReadOnlyGrader
+from browserops_agent.grounding import Grounder
 from browserops_agent.runtime import ReadOnlyAgent
 from browserops_agent.selection import FixedSelector
 from browserops_agent.trace import verify_journal, write_json
@@ -41,6 +43,9 @@ async def attempt(
     task: AgentTask,
     variant: str,
     stop: bool,
+    *,
+    grounder: Grounder | None = None,
+    presentation: dict | None = None,
 ) -> dict:
     model = MODELS.get(arm, MODELS["qwen"]) if arm not in {"fixed", "rules"} else None
     policy = (
@@ -70,14 +75,26 @@ async def attempt(
         java_script_enabled=False,
         service_workers="block",
         accept_downloads=False,
-        extra_http_headers={"x-layout": variant, "x-run": d.name},
+        extra_http_headers={
+            "x-layout": variant,
+            "x-run": d.name,
+            "x-presentation": json.dumps(presentation or {}, ensure_ascii=True),
+        },
     )
     markers = []
     try:
         page.set_default_timeout(4500)
         page.on("response", lambda resp: markers.append(resp.headers.get("x-changed")))
         layout = "shifted" if variant == "shifted" else "classic"
-        reader = PageReader(page, server.origin, layout, d, recover=arm == "rules", planner=planner)
+        reader = PageReader(
+            page,
+            server.origin,
+            layout,
+            d,
+            recover=arm == "rules",
+            planner=planner,
+            grounder=grounder,
+        )
         await page.route("**/*", reader.route)
         result = await agent.run(task, reader, artifact_dir=d, grader=grader)
     finally:
@@ -92,7 +109,13 @@ async def attempt(
             else (getattr(result, key) + plan.get(key, 0))
         )
 
-    failure = reader.failure or (planner and planner.failure) or result.error_code
+    grounding = grounder.close(result.status) if grounder else {}
+    failure = (
+        reader.failure
+        or grounding.get("error")
+        or (planner and planner.failure)
+        or result.error_code
+    )
     rows = [r.model_dump() for r in result.answer.rows] if result.answer else []
     changed = "1" in markers
     clean = (
@@ -135,6 +158,7 @@ async def attempt(
         pages=len(reader.pages),
         corrections=len(reader.recoveries),
         rejected=sum(s["outcome"] != "accepted" for s in plan.get("steps", [])),
+        grounding=grounding,
         calls=result.model_calls + plan.get("calls", 0) if model else 0,
         inputs=total("input_tokens"),
         outputs=total("output_tokens"),

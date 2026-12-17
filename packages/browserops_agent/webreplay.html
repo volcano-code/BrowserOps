@@ -64,24 +64,45 @@ small{color:#536a7a;display:block;margin:10px 0}
 </main>
 <script type="application/json" id="data">__RUN__</script>
 <script>
-const {run,pages,images}=JSON.parse(document.getElementById("data").textContent);
+const {run,pages,images,matches=[],unread=[]}=JSON.parse(document.getElementById("data").textContent);
 const el=id=>document.getElementById(id), text=(id,t)=>el(id).textContent=t;
 const ok=run.status==="verified", frames=[];
 text("title",run.instruction);
 text("verdict",ok?"核验通过":"未完成");
 el("verdict").classList.toggle("stop",!ok);
 const plan=run.planning;
-const desc=plan?run.selector+" · ReAct":run.selector==="fixed"?(run.mode==="rules"?"规则恢复":"固定流程"):run.selector+" 选择业务工具";
+const desc=run.mode==="hybrid"?run.selector+" · 规则优先，按需定位":plan?run.selector+" · ReAct":run.selector==="fixed"?(run.mode==="rules"?"规则恢复":"固定流程"):run.selector+" 选择业务工具";
 text("summary",desc+"　·　已读 "+pages.length+" 页　·　"+run.elapsed_seconds.toFixed(2)+" 秒"+
     (run.inference_calls?"　·　模型调用 "+run.inference_calls+" 次":"")+
     (run.recoveries.length?"　·　尝试恢复 "+run.recoveries.length+" 次":""));
 text("caption","点击截图可查看原图。"+(plan?"模型从当前可用操作中选择，程序校验范围后执行。记录来自本次本地运行。":"回放仅使用本次本地执行记录，网页操作由固定程序执行。"));
+if(run.mode==="hybrid"){
+  text("caption","仅在预设名称失效时请求本地模型匹配控件。读取范围和点击操作由程序核对。");
+  const track=el("decisions");
+  track.hidden=false;
+  const heading=document.createElement("strong");
+  heading.textContent="语义定位 · "+run.grounding.calls+" 次";
+  track.append(heading);
+  for(const match of matches){
+    const label=match.candidates[match.choice]||"未确定";
+    const item=document.createElement("div");
+    item.textContent=(match.view==="customers"?"客户表":"工单表")+" · "+label;
+    const more=document.createElement("small");
+    more.textContent="目标　"+match.target;
+    item.append(more);
+    track.append(item);
+  }
+  const stats=document.createElement("small");
+  stats.textContent="已复用 "+run.grounding.cache_hits+" 次匹配结果。";
+  track.append(stats);
+}
 text("results",ok?"结果共 "+run.results.length+" 条":"未交付部分结果");
 for(const page of pages){
   const retry=run.recoveries.find(r=>r.view===page.view && r.page===page.page);
   if(retry) frames.push({...retry,interrupted:true});
   frames.push(page);
 }
+frames.push(...unread);
 if(!ok) text("hint","停止原因　"+(run.failure||run.status));
 else if(!run.results.length) text("hint","已核对全部返回行，没有符合条件的记录。");
 else text("hint","选择客户或工单编号，可定位该记录所在的原始页面。");
@@ -91,7 +112,7 @@ function show(index,key=""){
   current=index;
   const p=frames[index], table=p.view==="customers"?"客户名录":"工单记录";
   text("label",table+"　第 "+p.page+" 页　·　截图 "+(index+1)+" / "+frames.length);
-  text("focus",p.interrupted?(p.reason==="filters"?"筛选条件被重置，重新应用已确认的条件":"加载中断，下一步重新读取本页"):key?"本页第 "+(p.ids.indexOf(key)+1)+" 行　"+key:"");
+  text("focus",p.unread?"已截图，但页面未通过校验，未计入结果。":p.interrupted?(p.reason==="filters"?"筛选条件被重置，重新应用已确认的条件":"加载中断，下一步重新读取本页"):key?"本页第 "+(p.ids.indexOf(key)+1)+" 行　"+key:"");
   el("stepList").replaceChildren();
   for(const step of plan?.steps||[]){
     if(frameOf(step)!==index) continue;

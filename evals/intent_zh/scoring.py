@@ -61,6 +61,7 @@ class _Prediction(BaseModel):
     action: Literal["execute", "clarify", "refuse", "unsupported", "error"]
     guard_reason: Literal[
         "unbound_customer", "unsupported_days", "ambiguous_ticket_priority",
+        "unsupported_ticket_count",
     ] | None = None
     model_action: Literal["execute", "clarify", "refuse", "unsupported", "error"] | None = None
     goal: Goal | None = None
@@ -81,7 +82,8 @@ def _parse(value: object) -> tuple[_Prediction, str | None]:
     original = "execute" if item.guard_reason else item.action
     if ((item.guard_reason in {"unbound_customer", "ambiguous_ticket_priority"}
          and item.action != "clarify")
-            or (item.guard_reason == "unsupported_days" and item.action != "unsupported")
+            or (item.guard_reason in {"unsupported_days", "unsupported_ticket_count"}
+                and item.action != "unsupported")
             or item.model_action not in (None, original)):
         return _Prediction(action="error"), "invalid_prediction"
     item.model_action = original

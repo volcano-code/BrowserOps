@@ -37,7 +37,7 @@ class BenchServer(DemoSandbox):
 
 def _seed(path: Path, split: str) -> None:
     """Replace only a new benchmark server's synthetic contents before accepting traffic."""
-    base = {"dev": 2100, "heldout": 4100, "transfer": 6100}[split]
+    base = {"dev": 2100, "heldout": 4100, "transfer": 6100, "journey": 8100}[split]
     customers = []
     tickets = []
     for i in range(1, 37):
@@ -53,6 +53,26 @@ def _seed(path: Path, split: str) -> None:
                 (DATASET_AS_OF - timedelta(days=(17 * i + 3) % 73)).isoformat(),
             )
         )
+        if split == "journey":
+            # Different account age, priority and 0–3 tickets per customer.
+            customers[-1] = (
+                *customers[-1][:3],
+                ("medium", "low", "high")[(i * i + i // 3) % 3],
+                *customers[-1][4:6],
+                (DATASET_AS_OF - timedelta(days=(i * 31 + 11) % 87)).isoformat(),
+            )
+            for j in range((7 * i + 1) % 4):
+                tickets.append(
+                    (
+                        f"TKT-{base + 4 * i + j:04}",
+                        cid,
+                        f"服务复核 {i}-{j + 1}",
+                        "high" if (i + j) % 3 else "normal",
+                        "closed" if (i + 2 * j) % 5 == 0 else "open",
+                        (DATASET_AS_OF - timedelta(days=i + j)).isoformat(),
+                    )
+                )
+            continue
         if i <= 24:
             tickets.append(
                 (
@@ -90,7 +110,7 @@ def _seed(path: Path, split: str) -> None:
 async def lifespan(app: FastAPI):
     path = Path(os.environ["BROWSEROPS_DEMO_DB_PATH"])
     if (
-        path.parent.name not in ("dev", "heldout", "transfer")
+        path.parent.name not in ("dev", "heldout", "transfer", "journey")
         or os.environ.get("BROWSEROPS_AUTH_MODE") != "demo"
     ):
         raise ValueError("requires a fresh benchmark fixture")

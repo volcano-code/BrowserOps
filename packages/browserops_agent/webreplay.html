@@ -47,11 +47,20 @@ small{color:#536a7a;display:block;margin:10px 0}
 #stepList li { border-left:3px solid #008170; margin:5px 0; padding:4px 12px; background:#e1f1ed }
 #stepList .rejected { border-color:#a74116; background:#fff0e4 }
 #stepList small { margin:1px 0; font-size:12px }
+#flow:not([hidden]){display:grid;grid-template-columns:1.1fr 1.6fr 1fr 1fr;gap:1px;margin:0 0 22px;background:#cfdee6;border:1px solid #cfdee6;border-radius:10px;overflow:hidden}
+#flow div{background:white;padding:12px 15px;overflow-wrap:anywhere}
+#flow strong{margin:0 0 4px;color:#00665f;font-size:14px}
+#flow small{margin:4px 0 0}
+#flow div[data-paused=true] strong{color:#97420e}
+#title,#hint{overflow-wrap:anywhere}
+@media(max-width:900px){#flow:not([hidden]){grid-template-columns:1fr 1fr}}
+@media(max-width:540px){#flow:not([hidden]){grid-template-columns:1fr}}
 </style>
 <header><b>BrowserOps</b><span>合成 CRM 网页回放</span><b id="verdict"></b></header>
 <main>
 <h1 id="title"></h1>
 <p id="summary"></p>
+<div id="flow" hidden aria-label="从请求到核验"></div>
 <section>
 <aside><strong id="results"></strong><div id="records"></div><small id="hint"></small><div id="decisions" hidden></div></aside>
 <figure>
@@ -106,6 +115,28 @@ frames.push(...unread);
 if(!ok) text("hint","停止原因　"+(run.failure||run.status));
 else if(!run.results.length) text("hint","已核对全部返回行，没有符合条件的记录。");
 else text("hint","选择客户或工单编号，可定位该记录所在的原始页面。");
+if(run.flow){
+  const f=run.flow,box=el("flow"),turn=f.turns.at(-1);
+  const names={clarify:"需要补充信息",refuse:"已拒绝",unsupported:"超出范围",cancelled:"已取消",error:"解析失败",execute:"只读查询"};
+  box.hidden=false;
+  function stage(title,value,detail,paused=false){
+    const item=document.createElement("div"),head=document.createElement("strong"),sub=document.createElement("small");
+    head.textContent=title;sub.textContent=detail;item.dataset.paused=String(paused);
+    item.append(head,document.createTextNode(value),sub);box.append(item);
+  }
+  text("verdict",ok?"已按确认范围核验":names[run.status]||"执行未完成");
+  const adjusted=f.turns.some(t=>t.raw&&(t.raw.action!==t.action||JSON.stringify(t.raw.goal,Object.keys(t.goal||{}).sort())!==JSON.stringify(t.goal,Object.keys(t.goal||{}).sort())));
+  text("summary",run.selector+"　·　"+(f.simulated?"合成评测，脚本模拟确认":"本机只读查询")+"　·　模型请求 "+run.inference_calls+" 次　·　"+run.elapsed_seconds.toFixed(2)+" 秒（含交互等待）");
+  stage("01　理解请求",names[turn.action]||"未解析",turn.clarification?"用户补答　"+turn.clarification:(adjusted?"程序已校正模型提议":"共 "+f.turns.length+" 轮解析"));
+  stage("02　核对范围",f.scope||f.message||"没有可执行目标",f.approved===null?"无需确认":f.approved?(f.simulated?"脚本确认，未参考标准答案":"已确认"):"未确认",!f.approved);
+  stage("03　网页执行",f.approved?"已读 "+pages.length+" 页":"未打开业务页面",f.approved?"定位 "+run.grounding.calls+" 次，恢复 "+run.recoveries.length+" 次":"无业务读取",!ok);
+  stage("04　独立核验",ok?"完整匹配 "+run.results.length+" 条":run.sql?"未通过":"未运行",ok?"SQL 校验通过，来源核对 "+run.source_checks.length+" 次":run.failure||"未交付记录",!ok);
+  if(!f.approved){
+    text("results",names[run.status]||"未执行");
+    text("hint",f.message||run.failure||"未执行查询。");
+  }
+  if(f.simulated)text("caption","这里核验的是模型提出并由脚本确认的范围。是否符合原始请求，请查看独立评测结果。");
+}
 let current=0, blobUrl;
 function show(index,key=""){
   if(index<0||index>=frames.length) return;

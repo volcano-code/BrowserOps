@@ -6,6 +6,8 @@ import argparse
 import asyncio
 import base64
 import json
+from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 
 from playwright.async_api import async_playwright
@@ -26,9 +28,10 @@ from .grader import DatabaseSnapshot, DemoReadOnlyGrader
 from .grounding import Grounder, TextResolver
 from .runtime import ReadOnlyAgent
 from .selection import FixedSelector
-from .trace import verify_journal, write_json
+from .trace import canonical_json, verify_journal, write_json
 from .webreact import PagePlanner
 from .webreader import LAYOUTS, PageReader
+from .websql import reference
 
 TASKS = {
     "followup": (
@@ -98,6 +101,36 @@ async def run_demo(
         raise ValueError("ReAct requires --ollama and uses its own recovery decisions")
     instruction, goal = TASKS[task]
     request = AgentTask(task_id=task, instruction=instruction, goal=goal)
+    return await execute_task(
+        directory,
+        request,
+        layout=layout,
+        recover=recover,
+        dataset=dataset,
+        model=model,
+        react=react,
+        history=history,
+        hybrid=hybrid,
+    )
+
+
+async def execute_task(
+    directory: Path,
+    request: AgentTask,
+    *,
+    layout: str,
+    model: str | None,
+    recover: bool = False,
+    dataset: str = "crm-support-v2",
+    react: bool = False,
+    history: int = 2,
+    hybrid: bool = False,
+    fixture: DemoSandbox | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict:
+    """Execute the supplied immutable contract, with no lookup by task ID."""
+    task, instruction, goal = request.task_id, request.instruction, request.goal
+    markers: list[str] = []
     policy = (
         OpenAICompatibleGateway(
             GatewayConfig(
@@ -121,7 +154,10 @@ async def run_demo(
         raise FileExistsError("use an empty output directory")
     planner = PagePlanner(request, policy, directory, history=history) if react else None
     grounder = Grounder(TextResolver(policy), directory, capture=True) if hybrid else None
-    with WebSandbox(directory / "fixture", dataset_id=dataset) as demo:
+    context = (
+        nullcontext(fixture) if fixture else WebSandbox(directory / "fixture", dataset_id=dataset)
+    )
+    with context as demo:
         grader = DemoReadOnlyGrader(demo.database_path)
         before = grader.capture()
         async with async_playwright() as playwright:
@@ -132,7 +168,9 @@ async def run_demo(
                     java_script_enabled=False,
                     service_workers="block",
                     accept_downloads=False,
+                    extra_http_headers=headers,
                 )
+                page.on("response", lambda res: markers.append(res.headers.get("x-changed", "0")))
                 page.set_default_timeout(4500)
                 reader = PageReader(
                     page,
@@ -149,6 +187,8 @@ async def run_demo(
                 await browser.close()
 
         checks = grade_sources(grader, before, directory / "events.jsonl")
+        expected = reference(demo.database_path, goal.model_dump())
+        unchanged = before.sha256 == grader.capture().sha256
     status = result.status
     if status == "verified" and (
         len(checks) != result.tools_executed
@@ -161,6 +201,18 @@ async def run_demo(
         if (status == "verified" and result.answer)
         else []
     )
+    sql = dict(
+        expected=len(expected),
+        actual=len(rows),
+        unchanged=unchanged,
+        snapshot=before.sha256,
+        passed=status == "verified"
+        and unchanged
+        and Counter(map(canonical_json, rows)) == Counter(map(canonical_json, expected)),
+    )
+    if status == "verified" and not sql["passed"]:
+        rows = []
+        status = "sql_verification_failed"
     links = {}
     if isinstance(goal, CustomerFollowupCandidatesGoal):
         for row in rows:
@@ -181,6 +233,10 @@ async def run_demo(
 
     report = {
         "task": task,
+        "goal": goal.model_dump(),
+        "sql": sql,
+        "changed": "1" in markers,
+        "runtime_sha256": result.trace_sha256,
         "instruction": instruction,
         "layout": layout,
         "dataset": dataset,
@@ -209,6 +265,8 @@ async def run_demo(
         "output_tokens": total(result.output_tokens, "output_tokens"),
         "elapsed_seconds": result.elapsed_seconds,
     }
+    if report["status"] != "verified" and not report["failure"]:
+        report["failure"] = status
     write_json(directory / "report.json", report)
     return report
 

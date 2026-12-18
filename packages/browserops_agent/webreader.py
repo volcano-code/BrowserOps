@@ -10,6 +10,8 @@ from typing import Never
 
 from playwright.async_api import Error, Locator, Page, Route
 
+from browserops_browser import ControlledBrowserSession
+
 from .contracts import CustomerRow, FindCustomers, FindTickets, GetCustomer, TicketRow, ToolAction
 from .grounding import Grounder
 from .tools import ToolExecutionError
@@ -73,8 +75,12 @@ class PageReader:
         recover: bool = False,
         planner: PagePlanner | None = None,
         grounder: Grounder | None = None,
+        controlled: ControlledBrowserSession | None = None,
     ):
-        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", origin):
+        if controlled is not None:
+            if controlled.page is not page or origin not in controlled.allowed_origins:
+                raise ValueError("page outside the authorized browser session")
+        elif not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", origin):
             raise ValueError("local demo required")
         if layout not in LAYOUTS:
             raise ValueError("unsupported layout")
@@ -86,7 +92,9 @@ class PageReader:
         self.page = page
         self.root = f"{origin}/desk/{layout}"
         self.directory = directory
-        self.blocked_requests: list[dict[str, str]] = []
+        self.blocked_requests: list[dict[str, str]] = (
+            controlled.blocked_requests if controlled else []
+        )
         self.pages: list[dict] = []
         self.records: dict[str, dict] = {}
         self.failure: str | None = None

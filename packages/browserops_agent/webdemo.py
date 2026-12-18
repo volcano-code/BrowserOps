@@ -308,13 +308,20 @@ def export_replay(directory: Path, report: dict) -> None:
                 )
             if isinstance(payload, dict) and event["event"] == "choice":
                 resolutions[-1]["choice"] = payload["choice"]
+    output = render_replay(report, pages, images, resolutions, unread)
+    (directory / "replay.html").write_text(output, encoding="utf8")
+
+
+def render_replay(
+    report: dict, pages: list, images: dict, resolutions: list, unread: list
+) -> str:
+    """Only embed inert JSON in the trusted, packaged template."""
     data = json.dumps(
         {"run": report, "pages": pages, "images": images, "matches": resolutions, "unread": unread},
         ensure_ascii=False,
     )
     template = Path(__file__).with_name("webreplay.html").read_text(encoding="utf8")
-    output = template.replace("__RUN__", data.replace("<", r"\u003c"))
-    (directory / "replay.html").write_text(output, encoding="utf8")
+    return template.replace("__RUN__", data.replace("<", r"\u003c"))
 
 
 def main() -> None:

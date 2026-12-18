@@ -1,5 +1,6 @@
 """Workspace-scoped CRM API and session-authenticated operations workbench."""
 
+import hashlib
 import hmac
 import json
 import os
@@ -131,6 +132,7 @@ def _public_agent_run(record: dict[str, object]) -> dict[str, object]:
         "task_id": record["task_id"],
         "task": json.loads(str(record["task_json"])),
         "provider": record["provider"],
+        "read_path": record.get("read_path", "api"),
         "status": record["status"],
         "created_at": record["created_at"],
         "started_at": record["started_at"],
@@ -417,6 +419,7 @@ def create_app(
             if service is not None:
                 route_path = getattr(request.scope.get("route"), "path", "")
                 if request.method not in {"GET", "HEAD"} or route_path not in {
+                    "/desk/{layout}/{view}",
                     "/api/summary",
                     "/api/workspace",
                     "/crm/customers",
@@ -700,6 +703,11 @@ def create_app(
             str, Header(alias="Idempotency-Key", min_length=8, max_length=128)
         ],
     ) -> dict[str, object]:
+        return submit_read(payload, auth, idempotency_key, read_path="api")
+
+    def submit_read(
+        payload: AgentRunSubmission, auth: Authority, idempotency_key: str, *, read_path: str,
+    ) -> dict[str, object]:
         if payload.provider not in _allowed_agent_providers():
             raise HTTPException(status_code=403, detail="compatible provider is not enabled")
         try:
@@ -708,6 +716,7 @@ def create_app(
                 task_id=payload.task.task_id,
                 task_json=payload.task.model_dump_json(),
                 provider=payload.provider,
+                read_path=read_path,
                 idempotency_key=idempotency_key,
                 submitted_by=auth.user_id if auth.mode == "secure" else None,
                 workspace_id=auth.workspace_id if auth.mode == "secure" else None,
@@ -738,9 +747,9 @@ def create_app(
         auth: Annotated[Authority, Depends(require("agent.submit"))],
     ) -> dict[str, object]:
         with intents.confirmation(auth, payload.preview_id) as (task, provider):
-            return enqueue_agent_run(
+            return submit_read(
                 AgentRunSubmission(task=task, provider=provider), auth,
-                idempotency_key=f"intent-{payload.preview_id}",
+                idempotency_key=f"intent-{payload.preview_id}", read_path="pages",
             )
 
     @application.get("/api/agent/runs")
@@ -799,6 +808,30 @@ def create_app(
                 run_id, actor_id=auth.user_id, session_token=auth.session_token
             )
         }
+
+    @application.get("/api/agent/runs/{run_id}/evidence/replay")
+    def download_page_replay(
+        run_id: Annotated[str, PathParameter(pattern=r"^[A-Za-z0-9_-]{1,100}$")],
+        auth: Annotated[Authority, Depends(require("evidence.read"))],
+    ) -> Response:
+        from browserops_agent.vault_replay import vault_replay
+
+        metadata, content = evidence_service(auth).download(
+            run_id, actor_id=auth.user_id, session_token=auth.session_token
+        )
+        try:
+            replay = vault_replay(content, metadata["archive_sha256"], run_id)
+        except (KeyError, ValueError, TypeError, IndexError) as exc:
+            raise HTTPException(409, "verified page replay unavailable") from exc
+        return Response(
+            replay, media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="browserops-{run_id}.html"',
+                "X-Evidence-SHA256": metadata["archive_sha256"],
+                "X-Replay-SHA256": hashlib.sha256(replay).hexdigest(),
+                "Cache-Control": "no-store",
+            },
+        )
 
     @application.get("/api/agent/runs/{run_id}/evidence/download")
     def download_agent_run_evidence(
@@ -876,6 +909,30 @@ def create_app(
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    @application.api_route("/desk/{layout}/{view}", methods=["GET", "HEAD"],
+                           response_class=HTMLResponse)
+    def workspace_desk(
+        auth: Annotated[Authority, Depends(require("read"))],
+        layout: Literal["classic", "semantic"], view: Literal["customers", "tickets"],
+        customer: str = Query("", pattern=r"^(CUST-[0-9]{4})?$"),
+        priority: Literal["", "high", "medium", "low"] = "",
+        days: str = Query("", pattern=r"^([0-9]{1,3})?$"),
+        status: Literal["", "closed", "open"] = "",
+        page: int = Query(1, ge=1, le=50),
+        detail: bool = False,
+    ) -> HTMLResponse:
+        from .webdesk import CSS, render_desk
+
+        with business_read(auth):
+            html = render_desk(
+                auth.store, layout, view, customer, priority, days, status, False, detail,
+                False, page,
+            )
+            # Use the existing static stylesheet under the workbench CSP.
+            return HTMLResponse(html.replace(
+                f"<style>{CSS}</style>", '<link rel="stylesheet" href="/static/webdesk.css">'
+            ))
 
     @application.api_route("/crm/customers", methods=["GET", "HEAD"])
     def customers(

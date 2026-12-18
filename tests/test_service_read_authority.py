@@ -29,6 +29,8 @@ READ_PATHS = (
     "/crm/customers",
     "/crm/customers/CUST-0005",
     "/tickets",
+    "/desk/classic/customers",
+    "/desk/semantic/tickets?status=open&detail=1",
     "/followups",
     "/approvals",
 )

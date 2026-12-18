@@ -96,6 +96,7 @@ def test_round5_schema_upgrade_preserves_events_results_and_missing_provenance(
     # Restore the exact Round 5 column set and metadata to exercise the additive
     # migration rather than simply reopening a freshly created Round 6 database.
     with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE agent_runs DROP COLUMN read_path")
         connection.execute("ALTER TABLE agent_runs DROP COLUMN submitted_by")
         connection.execute("ALTER TABLE agent_runs DROP COLUMN workspace_id")
         connection.execute(
@@ -110,7 +111,7 @@ def test_round5_schema_upgrade_preserves_events_results_and_missing_provenance(
         with sqlite3.connect(path) as connection:
             assert connection.execute(
                 "SELECT version FROM browserops_schema_meta WHERE name='agent_queue'"
-            ).fetchone()[0] == 3
+            ).fetchone()[0] == 4
     finally:
         upgraded.close()
 

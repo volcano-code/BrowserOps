@@ -164,15 +164,30 @@ async def _execute(run: dict[str, Any], artifact_dir: Path, database_path: str) 
         max_steps=int(os.getenv("BROWSEROPS_AGENT_MAX_STEPS", "8")),
         timeout_seconds=float(os.getenv("BROWSEROPS_AGENT_TIMEOUT_SECONDS", "90")),
     )
+    pages = run.get("read_path", "api") == "pages"
+    policies = None
+    if pages:
+        if not security:
+            raise WorkspaceBindingError
+        from .workbench_pages import page_policy
+
+        policies = {origin: page_policy(run["provider"])}
     gateway = _gateway(run["provider"])
     with without_model_api_key():
         async with ControlledBrowserSession(
             {origin},
             artifact_dir,
             origin_headers=origin_headers,
+            origin_policies=policies,
             isolation="bubblewrap" if security else "none",
             protected_paths=[database_path, *(security or {}).get("protected_paths", [])],
         ) as session:
+            if pages:
+                from .workbench_pages import run_pages
+
+                return await run_pages(
+                    task, gateway, limits, session, origin, artifact_dir, Path(database_path),
+                )
             result = await ReadOnlyAgent(gateway, limits).run(
                 task,
                 ReadOnlyToolRegistry(session, origin),
@@ -264,6 +279,7 @@ async def _spawn_attempt(
                 {
                     "task_json": run["task_json"],
                     "provider": run["provider"],
+                    "read_path": run.get("read_path", "api"),
                     "supervisor_pid": os.getpid(),
                     "shutdown_seconds": run.get("_shutdown_seconds", 10.0),
                     "_security": run.get("_security"),

@@ -601,7 +601,9 @@ function renderEvidence(run, evidence) {
     <p class="muted-copy">${evidence.evidence_kind === "diagnostic" ? "Diagnostic record for an interrupted or failed attempt." : "Execution logs, recorded results, and available screenshots."}</p>
     ${evidence.size_bytes ? `<p class="muted-copy">${escapeHtml((evidence.size_bytes / 1024).toFixed(1))} KiB · Available until ${escapeHtml(runTimeLabel(evidence.expires_at))}</p>` : ""}
     ${evidence.archive_sha256 ? `<details><summary>Archive fingerprint</summary><code class="evidence-digest">${escapeHtml(evidence.archive_sha256)}</code></details>` : ""}
-    ${download}${!can("evidence.read") ? '<p class="muted-copy">An operator, approver, or administrator can download execution evidence.</p>' : ""}
+    ${download}
+    ${download && run.result?.web && run.status === "verified" ? `<button class="button button-primary" data-page-replay data-evidence-download="${escapeHtml(run.id)}" data-evidence-sha="${escapeHtml(evidence.archive_sha256)}" ${evidenceView.downloading.has(run.id) ? "disabled" : ""}>下载网页回放</button>` : ""}
+    ${!can("evidence.read") ? '<p class="muted-copy">An operator, approver, or administrator can download execution evidence.</p>' : ""}
     ${evidence.error_code ? `<p class="agent-error">${escapeHtml(evidence.error_code)}</p>` : ""}
   </section>`;
 }
@@ -633,6 +635,10 @@ function renderAgentDetail(run, events, evidence) {
     </dl>
     ${run.error_code ? `<p class="agent-error">${escapeHtml(run.error_code)}</p>` : ""}
     ${run.result?.grade ? `<p class="agent-grade">Independent verification: <strong>${run.result.grade.passed ? "Passed" : "Failed"}</strong>${run.result.grade.codes?.length ? ` · ${escapeHtml(run.result.grade.codes.join(", "))}` : ""}</p>` : ""}
+    ${run.read_path === "pages" ? `<section class="page-read-summary" lang="zh-CN">
+      <strong>隔离网页读取</strong>
+      <span>${run.result?.web ? `已读 ${escapeHtml(run.result.web.pages)} 页 · 核对 ${escapeHtml(run.result.web.checked_sources)} 次来源 · SQL 匹配 ${escapeHtml(run.result.web.verified_rows)} 条` : "只读查询 · 仅展示通过核验的结果"}</span>
+    </section>` : ""}
     <h3 class="agent-detail-heading">Query results</h3>
     ${run.result?.answer?.as_of ? `<p class="muted-copy">Dataset date: ${escapeHtml(run.result.answer.as_of)}</p>` : ""}${resultTable}
     ${renderEvidence(run, evidence)}
@@ -669,13 +675,13 @@ function saveBlob(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function downloadEvidence(runId, expectedSha) {
+async function downloadEvidence(runId, expectedSha, replay = false) {
   if (!can("evidence.read") || session.mode === "demo" || evidenceView.downloading.has(runId)) return;
   const generation = session.generation;
   evidenceView.downloading.add(runId);
   document.querySelectorAll(`[data-evidence-download="${CSS.escape(runId)}"]`).forEach((button) => { button.disabled = true; });
   try {
-    const response = await fetch(`/api/agent/runs/${encodeURIComponent(runId)}/evidence/download`, {
+    const response = await fetch(`/api/agent/runs/${encodeURIComponent(runId)}/evidence/${replay ? "replay" : "download"}`, {
       headers: { "X-Workspace-ID": session.workspaceId },
       credentials: "same-origin", cache: "no-store", signal: session.controller.signal
     });
@@ -700,13 +706,13 @@ async function downloadEvidence(runId, expectedSha) {
       if (total > 64 * 1024 * 1024) { await reader.cancel(); throw new Error("Archive exceeds the download limit."); }
       chunks.push(value);
     }
-    const blob = new Blob(chunks, { type: "application/zip" });
+    const blob = new Blob(chunks, { type: replay ? "application/octet-stream" : "application/zip" });
     const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
     const actual = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
     if (!currentScope(generation)) throw staleRequest();
-    if (actual !== sha) throw new Error("Archive verification failed. No file was saved.");
-    saveBlob(blob, `${runId}-evidence.zip`);
-    notice("Evidence archive verified and downloaded.");
+    if (actual !== (replay ? response.headers.get("X-Replay-SHA256") : sha)) throw new Error("File verification failed. No file was saved.");
+    saveBlob(blob, replay ? `${runId}-replay.html` : `${runId}-evidence.zip`);
+    notice(replay ? "网页回放已校验并下载。" : "Evidence archive verified and downloaded.");
   } catch (error) {
     reportError(error);
   } finally {
@@ -1209,7 +1215,7 @@ document.addEventListener("click", (event) => {
   if (target.dataset.operationAction) actOnOperation(target.dataset.operationAction, target.dataset.operationId);
   if (target.dataset.operationHistory) loadOperationHistory(target.dataset.operationHistory);
   if (target.dataset.runDetail) openAgentDetail(target.dataset.runDetail);
-  if (target.dataset.evidenceDownload) downloadEvidence(target.dataset.evidenceDownload, target.dataset.evidenceSha);
+  if (target.dataset.evidenceDownload) downloadEvidence(target.dataset.evidenceDownload, target.dataset.evidenceSha, target.hasAttribute("data-page-replay"));
   if (target.dataset.cancelRun) cancelAgentTask(target.dataset.cancelRun);
   if (target.dataset.memberSave) updateMember(target.dataset.memberSave);
   if (target.dataset.memberRemove) updateMember(target.dataset.memberRemove, true);

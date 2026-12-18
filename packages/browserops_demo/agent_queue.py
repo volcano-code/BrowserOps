@@ -22,7 +22,7 @@ from browserops_agent.contracts import AgentTask
 
 from .identity import AuthorizationError
 
-_QUEUE_SCHEMA_VERSION = 3
+_QUEUE_SCHEMA_VERSION = 4
 _TERMINAL_STATUSES = frozenset({"verified", "completed_unverified", "failed", "cancelled"})
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _WORKER_ID = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
@@ -50,6 +50,7 @@ class AgentQueueStore:
                 id TEXT PRIMARY KEY,
                 task_id TEXT NOT NULL,
                 task_json TEXT NOT NULL,
+                read_path TEXT NOT NULL DEFAULT 'api' CHECK(read_path IN ('api', 'pages')),
                 provider TEXT NOT NULL CHECK(provider IN ('fixture', 'compatible')),
                 status TEXT NOT NULL CHECK(status IN (
                     'queued', 'running', 'verified', 'completed_unverified',
@@ -143,6 +144,11 @@ class AgentQueueStore:
                 # refuses those runs rather than assigning an invented owner.
                 self._connection.execute("ALTER TABLE agent_runs ADD COLUMN submitted_by TEXT")
                 self._connection.execute("ALTER TABLE agent_runs ADD COLUMN workspace_id TEXT")
+            if exists is not None and version in (2, 3):
+                self._connection.execute(
+                    "ALTER TABLE agent_runs ADD COLUMN read_path TEXT NOT NULL DEFAULT 'api' "
+                    "CHECK(read_path IN ('api', 'pages'))"
+                )
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_agent_runs_status_created "
                 "ON agent_runs(status, created_at)"
@@ -237,6 +243,7 @@ class AgentQueueStore:
         provider: str,
         idempotency_key: str,
         *,
+        read_path: str = "api",
         max_attempts: int = 3,
         submitted_by: str | None = None,
         workspace_id: str | None = None,
@@ -244,6 +251,8 @@ class AgentQueueStore:
         """Enqueue one validated read-only task or replay its immutable submission."""
         if not isinstance(run_id, str) or not _IDENTIFIER.fullmatch(run_id):
             raise ValueError("run_id must be a safe identifier of 1 to 100 characters")
+        if read_path not in {"api", "pages"} or (read_path == "pages" and not workspace_id):
+            raise ValueError("invalid workspace read path")
         if provider not in {"fixture", "compatible"}:
             raise ValueError("unsupported provider")
         if not isinstance(idempotency_key, str) or not 8 <= len(idempotency_key) <= 128:
@@ -267,6 +276,7 @@ class AgentQueueStore:
                 record = dict(existing)
                 if (
                     self._canonical_agent_task(record["task_id"], record["task_json"]) != task_json
+                    or record["read_path"] != read_path
                     or record["provider"] != provider
                     or record["max_attempts"] != max_attempts
                     or record["submitted_by"] != submitted_by
@@ -278,8 +288,8 @@ class AgentQueueStore:
                 """
                 INSERT INTO agent_runs
                     (id, task_id, task_json, provider, status, idempotency_key, max_attempts,
-                     submitted_by, workspace_id)
-                VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+                     submitted_by, workspace_id, read_path)
+                VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)
                 """,
                 (
                     run_id,
@@ -290,6 +300,7 @@ class AgentQueueStore:
                     max_attempts,
                     submitted_by,
                     workspace_id,
+                    read_path,
                 ),
             )
             record = self._agent_run(run_id)

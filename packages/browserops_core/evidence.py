@@ -33,6 +33,7 @@ _FIXED_FILES = frozenset({
     "events.jsonl", "run.json", "worker-result.json", "isolation-report.json",
     "browser-evidence.json", "blocked-requests.json",
 })
+_PAGE = re.compile(r"(?:customers|tickets)-[0-9]{2}\.png\Z")
 _SCREENSHOT = re.compile(r"step-[0-9]{3,5}\.png\Z")
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")
 _WORKSPACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -156,7 +157,10 @@ def _same(left: object, right: object) -> bool:
 
 
 def _safe_name(name: str) -> bool:
-    return name in _FIXED_FILES or _SCREENSHOT.fullmatch(name) is not None
+    return (
+        name in _FIXED_FILES or _SCREENSHOT.fullmatch(name) is not None
+        or _PAGE.fullmatch(name) is not None or name == "page-choices.json"
+    )
 
 
 def _absolute(path: Path) -> Path:
@@ -414,6 +418,36 @@ def _check_files(
             or events[0]["payload"].get("verification_enabled") is not False
         ):
             _reject("evidence_result_mismatch")
+    if completed and isinstance(runtime, dict) and "web" in runtime:
+        web = runtime["web"]
+        pages = parsed["browser-evidence.json"]
+        if (
+            not isinstance(web, dict) or not isinstance(web.get("images"), dict)
+            or not pages or web.get("pages") != len(pages)
+            or web.get("index_sha256") != _digest(files["files/browser-evidence.json"])
+            or parsed["blocked-requests.json"]
+        ):
+            _reject("evidence_artifact_mismatch")
+        images = {}
+        for page in pages:
+            name = page.get("image")
+            if not isinstance(name, str) or not _PAGE.fullmatch(name) or name in images:
+                _reject("evidence_artifact_mismatch")
+            content = files.get(f"files/{name}")
+            if not content:
+                _reject("evidence_artifact_mismatch")
+            images[name] = _digest(content)
+        if images != web["images"]:
+            _reject("evidence_artifact_mismatch")
+        if web.get("grounding"):
+            choices = parsed.get("page-choices.json")
+            if not isinstance(choices, list) or not isinstance(web["grounding"], dict):
+                _reject("evidence_artifact_mismatch")
+            trail, _, _ = _journal(
+                b"".join(_canonical(item) + b"\n" for item in choices), completed=True,
+            )
+            if trail[-1]["sha256"] != web["grounding"].get("trace_sha256"):
+                _reject("evidence_artifact_mismatch")
     observed = []
     for event in events:
         payload = event["payload"]

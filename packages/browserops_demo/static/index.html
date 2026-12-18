@@ -135,7 +135,7 @@
           <form id="intent-form" class="panel" lang="zh-CN" hidden>
             <div class="intent-heading">
               <h3>用中文描述查询</h3>
-              <span>仅限读取 · 确认后入队</span>
+              <span>确认后入队 · 隔离浏览器只读</span>
             </div>
             <label>想查什么？
               <textarea id="intent-instruction" required maxlength="1500" rows="2" placeholder="例如，查一下 CUST-0005 的客户资料和全部工单"></textarea>
@@ -148,8 +148,8 @@
             <div class="intent-actions">
               <label>查询执行方式
                 <select id="intent-provider">
-                  <option value="fixture">固定流程</option>
-                  <option value="compatible" disabled>已配置模型（可能计费）</option>
+                  <option value="fixture">网页读取 · 固定流程</option>
+                  <option value="compatible" disabled>网页读取 · 模型定位（可能计费）</option>
                 </select>
               </label>
               <button type="submit" class="button button-secondary" id="intent-parse">预览条件</button>

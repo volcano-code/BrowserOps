@@ -137,6 +137,23 @@ if(run.flow){
   }
   if(f.simulated)text("caption","这里核验的是模型提出并由脚本确认的范围。是否符合原始请求，请查看独立评测结果。");
 }
+if(run.workbench){
+  const stages=el("flow");
+  stages.hidden=false;
+  for(const [title,value] of [
+    ["01　确认范围",run.workbench.scope],
+    ["02　隔离读取","Chromium 读取 "+pages.length+" 页"],
+    ["03　来源核对","已核对 "+run.workbench.sources+" 次工具读取"],
+    ["04　SQL 核验","完整匹配 "+run.results.length+" 条"]
+  ]){
+    const box=document.createElement("div"),label=document.createElement("strong");
+    label.textContent=title;
+    box.append(label,document.createTextNode(value));
+    stages.append(box);
+  }
+  text("verdict","已按确认范围核验");
+  text("summary","工作台只读任务　·　"+run.task+"　·　执行 "+run.elapsed_seconds.toFixed(2)+" 秒　·　模型定位 "+run.inference_calls+" 次");
+}
 let current=0, blobUrl;
 function show(index,key=""){
   if(index<0||index>=frames.length) return;

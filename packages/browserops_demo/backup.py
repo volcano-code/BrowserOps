@@ -202,8 +202,11 @@ def _workspace_details(path: Path, workspace_id: str) -> dict[str, Any]:
             valid_binding = False
         if not valid_binding:
             raise BackupError("backup_binding_invalid")
-        required = {"agent_queue": 3, "approved_operations": 1, "evidence_vault": 1}
+        required = {"approved_operations": 1, "evidence_vault": 1}
         versions = dict(database.execute("SELECT name,version FROM browserops_schema_meta"))
+        # Queue v3 restores migrate existing reads to the API path on first open.
+        if versions.get("agent_queue") not in {3, 4}:
+            raise BackupError("backup_schema_unsupported")
         if any(versions.get(name) != version for name, version in required.items()):
             raise BackupError("backup_schema_unsupported")
         if "runtime_monitoring" in versions and versions["runtime_monitoring"] != 1:

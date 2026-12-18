@@ -94,7 +94,17 @@ def desk(
     reload_page: bool = False,
     page: int = Query(1, ge=1, le=100),
 ):
-    store: DemoStore = app.state.store
+    return render_desk(
+        app.state.store, layout, view, customer, priority, days, status, large, detail,
+        reload_page, page,
+    )
+
+
+def render_desk(
+    store: DemoStore, layout: str, view: str, customer: str, priority: str, days: str,
+    status: str, large: bool, detail: bool, reload_page: bool, page: int,
+) -> str:
+    """Render one authorized store without changing the standalone app state."""
     is_crm = view == "customers"
     title = "客户名录" if is_crm else "工单记录"
     filters = (

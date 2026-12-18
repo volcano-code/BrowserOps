@@ -257,3 +257,16 @@ button:disabled { cursor: default; opacity: .55; }
   .approval-card-header { flex-wrap: wrap; }
   .approval-actions .button { flex: 1 1 140px; }
 }
+
+.page-read-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  background: #e8f6f2;
+  color: #075e55;
+  border-left: 3px solid #0c776b;
+  padding: 12px 15px;
+  margin: 12px 0;
+  font-size: 14px;
+}

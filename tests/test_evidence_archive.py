@@ -469,3 +469,46 @@ def test_ordinary_archive_does_not_import_page_files(completed: _Capture) -> Non
     (completed.directory / "customers-01.png").write_bytes(_PNG)
     (completed.directory / "page-choices.json").write_text("[]")
     assert completed.build() == original
+
+
+def test_selector_archive_reassembles_answer_from_observations(
+    diagnostic: _Capture, tmp_path: Path,
+) -> None:
+    """A synthetic portable-format test. Kernel enforcement is tested separately."""
+    from browserops_agent.selection import FixedSelector
+    from browserops_agent.vault_replay import vault_replay
+
+    directory = diagnostic.directory
+    store = DemoStore(tmp_path / "selected.db")
+    task = AgentTask.model_validate_json(diagnostic.run["task_json"])
+    try:
+        result = asyncio.run(ReadOnlyAgent(FixedSelector(), decision_mode="select").run(
+            task, _Tools(store, directory), artifact_dir=directory,
+            grader=DemoReadOnlyGrader(store.db_path),
+        )).to_dict()
+    finally:
+        store.close()
+    assert result["status"] == "verified"
+    name = "customers-01.png"
+    index = _bytes([dict(view="customers", page=1, image=name, ids=["CUST-0005"])])
+    result["web"] = dict(
+        pages=1, index_sha256=hashlib.sha256(index).hexdigest(), checked_sources=1,
+        images={name: hashlib.sha256(_PNG).hexdigest()}, grounding={},
+    )
+    (directory / name).write_bytes(_PNG)
+    (directory / "browser-evidence.json").write_bytes(index)
+    (directory / "isolation-report.json").write_bytes(_bytes({"enforced": True}))
+    diagnostic.run.update(read_path="pages", status="verified", error_code=None)
+
+    def commit_fixture():
+        diagnostic.run["result_json"] = json.dumps(result)
+        (directory / "run.json").write_bytes(_bytes(result))
+        (directory / "worker-result.json").write_bytes(_bytes({"result": result}))
+
+    commit_fixture()
+    archive = diagnostic.build()
+    assert b"CUST-0005" in vault_replay(archive.content, archive.sha256, diagnostic.run["id"])
+    result["answer"]["rows"] = []
+    commit_fixture()
+    with pytest.raises(EvidenceError, match="evidence_result_mismatch"):
+        diagnostic.build()

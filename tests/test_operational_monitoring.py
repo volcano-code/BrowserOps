@@ -345,7 +345,7 @@ def test_unavailable_or_unwritable_database_is_503_and_liveness_survives(
 
 
 @pytest.mark.parametrize("schema,version", (
-    ("agent_queue", 4), ("approved_operations", 2), ("evidence_vault", 2),
+    ("agent_queue", 5), ("approved_operations", 2), ("evidence_vault", 2),
 ))
 def test_cold_incompatible_workspace_schema_is_503_and_failed_connections_close(
     environment, monkeypatch, schema, version,

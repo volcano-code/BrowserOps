@@ -353,6 +353,45 @@ def _screenshot(
     return reference, digest
 
 
+def _check_page_decisions(
+    task: dict[str, Any], runtime: dict[str, Any], events: list[dict[str, Any]],
+) -> None:
+    """Rebuild a selector's finish from each scope-checked observation."""
+    from browserops_agent.contracts import AgentTask, Finish, ToolAction
+    from browserops_agent.selection import check_scope, parse_selection
+
+    goal = AgentTask.model_validate(task).goal
+    reads: list[tuple[ToolAction, dict[str, object]]] = []
+    steps = [e for e in events if e["event"] in {"decision", "observation"}]
+    if not steps or len(steps) != 2 * runtime["tools_executed"] + 1:
+        _reject("evidence_result_mismatch")
+    for index in range(0, len(steps), 2):
+        choice = steps[index]
+        if choice["event"] != "decision":
+            _reject("evidence_result_mismatch")
+        action = parse_selection(_canonical(choice["payload"]).decode(), goal, reads).action
+        check_scope(action, goal, reads)
+        if isinstance(action, Finish):
+            if index != len(steps) - 1 or not _same(
+                action.answer.model_dump(mode="json"), runtime["answer"],
+            ):
+                _reject("evidence_result_mismatch")
+            return
+        if index == len(steps) - 1:
+            _reject("evidence_result_mismatch")
+        observation = steps[index + 1]
+        payload = observation["payload"]
+        if (
+            observation["event"] != "observation"
+            or payload.get("observation_id") != len(reads) + 1
+            or not _same(action.model_dump(mode="json"), payload.get("action"))
+            or not isinstance(payload.get("result"), dict)
+        ):
+            _reject("evidence_result_mismatch")
+        reads.append((action, payload["result"]))
+    _reject("evidence_result_mismatch")
+
+
 def _check_files(
     files: dict[str, bytes], queue: dict[str, Any], *, source: Path | None = None,
 ) -> dict[str, Any]:
@@ -406,7 +445,11 @@ def _check_files(
         if not isinstance(runtime, dict):
             _reject("evidence_result_mismatch")
         decisions = [event["payload"] for event in events if event["event"] == "decision"]
-        if not decisions or not _same(decisions[-1], {
+        if "web" in runtime:
+            if events[0]["payload"].get("decision_mode") != "select":
+                _reject("evidence_result_mismatch")
+            _check_page_decisions(queue["task"], runtime, events)
+        elif not decisions or not _same(decisions[-1], {
             "action": {"name": "finish", "answer": runtime.get("answer")},
         }):
             _reject("evidence_result_mismatch")

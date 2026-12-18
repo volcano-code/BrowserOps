@@ -597,8 +597,10 @@ async def test_capability_reaches_browser_guard_but_never_model_task_or_artifact
 
     class BrowserFixture:
         def __init__(
-            self, allowed_origins, artifact_dir, *, origin_headers, isolation, protected_paths
+            self, allowed_origins, artifact_dir, *, origin_headers, isolation, protected_paths,
+            origin_policies=None,
         ):
+            assert origin_policies is None
             assert isolation == "bubblewrap"
             assert str(context.database_path) in protected_paths
             self.allowed_origins = allowed_origins

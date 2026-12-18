@@ -4,6 +4,16 @@ The roadmap prioritizes a measurable customer-operations workflow. Checked items
 describe implemented scope; model quality and production readiness require their
 own evidence.
 
+## R24 scope closure
+
+- [x] Read paginated tables, recover known faults and preserve source screenshots.
+- [x] Compare page-level ReAct, rule recovery and candidate grounding separately.
+- [x] Evaluate original requests and executed goals independently on new synthetic tasks.
+- [x] Connect confirmed Chinese requests to isolated workspace page reads and verified replay.
+
+See [R24](ROUND24.md) for the supported paths and acceptance checks. Open items
+below are possible extensions beyond the single-host synthetic project.
+
 ## Phase 0 — repository and provenance
 
 - [x] Downstream repository and upstream MIT attribution.

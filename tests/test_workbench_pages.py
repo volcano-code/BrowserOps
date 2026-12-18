@@ -21,6 +21,7 @@ from browserops_agent.workbench_pages import page_policy
 from browserops_agent.worker import process_one_run
 from browserops_browser import ControlledBrowserSession
 from browserops_browser.policy import NavigationBlocked
+from browserops_core.evidence import EvidenceError, build_evidence_archive
 from browserops_demo.store import DemoStore
 
 
@@ -177,5 +178,26 @@ async def test_isolated_semantic_read_and_archive_replay(
             await replay.locator("#screen").evaluate("i=>i.decode()")
             assert "客户代码" in await replay.locator("#decisions").inner_text()
             await replay.screenshot(path=screenshot_path("page-replay"), full_page=True)
+            # Once sealed the replay uses the archive. Damaged raw screenshots
+            # must fail a new capture without invalidating the stored download.
+            ctx = wb.registry.get("alpha")
+            attempt = Path(record["artifact_dir"])
+            (attempt / "customers-01.png").write_bytes(b"damaged")
+            with pytest.raises(EvidenceError, match="evidence_artifact_mismatch"):
+                build_evidence_archive(
+                    directory=attempt, artifact_root=ctx.artifact_root, run=record,
+                    workspace_id="alpha", data_binding=ctx.data_binding,
+                )
+            repeat = await page.request.get(
+                f"{wb.origin}/api/agent/runs/{rid}/evidence/replay",
+                headers={"X-Workspace-ID": "alpha"},
+            )
+            assert repeat.ok and await repeat.body() == html.read_bytes()
+            wb.identity.set_membership(wb.operator_id, "alpha", "viewer")
+            denied = await page.request.get(
+                f"{wb.origin}/api/agent/runs/{rid}/evidence/replay",
+                headers={"X-Workspace-ID": "alpha"},
+            )
+            assert denied.status == 403
         finally:
             await browser.close()

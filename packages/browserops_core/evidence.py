@@ -209,7 +209,9 @@ def _read(descriptor: int, name: str) -> bytes:
     return data
 
 
-def _capture(directory: Path, root: Path, run_id: str, attempt: int) -> dict[str, bytes]:
+def _capture(
+    directory: Path, root: Path, run_id: str, attempt: int, *, pages: bool,
+) -> dict[str, bytes]:
     absolute, root_absolute = _absolute(directory), _absolute(root)
     if absolute != root_absolute / run_id / f"attempt-{attempt:03d}":
         _reject("evidence_path_invalid")
@@ -227,6 +229,10 @@ def _capture(directory: Path, root: Path, run_id: str, attempt: int) -> dict[str
                         if count > _MAX_SOURCE_ENTRIES:
                             _reject("evidence_too_large")
                         if not _safe_name(entry.name):
+                            continue
+                        if not pages and (
+                            _PAGE.fullmatch(entry.name) or entry.name == "page-choices.json"
+                        ):
                             continue
                         if len(files) >= MAX_FILES - 2:
                             _reject("evidence_too_large")
@@ -426,6 +432,8 @@ def _check_files(
             or not pages or web.get("pages") != len(pages)
             or web.get("index_sha256") != _digest(files["files/browser-evidence.json"])
             or parsed["blocked-requests.json"]
+            or parsed.get("isolation-report.json", {}).get("enforced") is not True
+            or bool(web.get("grounding")) != ("page-choices.json" in parsed)
         ):
             _reject("evidence_artifact_mismatch")
         images = {}
@@ -437,7 +445,8 @@ def _check_files(
             if not content:
                 _reject("evidence_artifact_mismatch")
             images[name] = _digest(content)
-        if images != web["images"]:
+        saved = {p.removeprefix("files/") for p in files if p.endswith(".png")}
+        if images != web["images"] or set(images) != saved:
             _reject("evidence_artifact_mismatch")
         if web.get("grounding"):
             choices = parsed.get("page-choices.json")
@@ -513,7 +522,10 @@ def build_evidence_archive(
         ):
             _reject("evidence_path_invalid")
         queue = _queue(run, workspace_id)
-        files = _capture(directory, artifact_root, queue["id"], queue["attempt_count"])
+        files = _capture(
+            directory, artifact_root, queue["id"], queue["attempt_count"],
+            pages=run.get("read_path") == "pages",
+        )
         files["queue.json"] = _canonical(queue) + b"\n"
         if len(files["queue.json"]) > MAX_FILE_BYTES:
             _reject("evidence_too_large")

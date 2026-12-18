@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 674" role="img" aria-labelledby="t d">
+  <title id="t">BrowserOps 中文查询的执行与核验路径</title>
+  <desc id="d">模型提出目标，用户确认。队列和宿主代理控制权限。隔离浏览器读取合成 CRM，独立评分器核验，工作台从已归档证据提供回放。真实模型评测另用原始标签判分。</desc>
+  <defs>
+    <marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5 0 7Z" fill="#476981"/></marker>
+    <marker id="b" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5 0 7Z" fill="#00776b"/></marker>
+  </defs>
+  <style>
+    text{font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;fill:#16334a}
+    .title{font-size:28px;font-weight:700}.h{font-size:21px;font-weight:700}.p{font-size:17px;fill:#445e71}.s{font-size:16px;fill:#006e62;font-weight:600}.white{fill:white}.box{fill:white;stroke:#c0d2dd;stroke-width:1.5}.line{stroke:#476981;stroke-width:2.3;fill:none;marker-end:url(#a)}.check{stroke:#00776b;stroke-width:2.3;fill:none;marker-end:url(#b)}
+  </style>
+  <rect width="1240" height="674" rx="16" fill="#f3f7fa"/>
+  <path fill="#102c45" d="M16 0H1224Q1240 0 1240 16V80H0V16Q0 0 16 0"/>
+  <text class="title white" x="36" y="51">BrowserOps　/　工作台执行架构</text>
+  <text x="1202" y="49" text-anchor="end" style="font-size:18px;fill:#93e2d2">只读任务　·　合成 CRM　·　单机部署</text>
+  <text class="s" x="36" y="119">01　确认用户要查什么</text>
+  <rect class="box" x="36" y="138" width="253" height="104" rx="10"/>
+  <text class="h" x="56" y="178">中文请求</text><text class="p" x="56" y="211">登录会话与工作区权限</text>
+  <path class="line" d="M289 190H332"/>
+  <rect class="box" x="336" y="138" width="254" height="104" rx="10"/>
+  <text class="h" x="356" y="178">模型解析与字段校验</text><text class="p" x="356" y="211">五类目标，最多补答一次</text>
+  <path class="line" d="M590 190H633"/>
+  <rect class="box" x="637" y="138" width="258" height="104" rx="10"/>
+  <text class="h" x="657" y="178">用户确认范围</text><text class="p" x="657" y="211">服务端绑定预览与目标</text>
+  <path class="line" d="M895 190H938"/>
+  <rect class="box" x="942" y="138" width="262" height="104" rx="10"/>
+  <text class="h" x="962" y="178">SQLite 工作区队列</text><text class="p" x="962" y="211">租约、心跳与取消</text>
+  <path class="line" d="M1073 242V306"/>
+  <text class="s" x="36" y="289">02　隔离浏览器读取页面</text>
+  <rect class="box" x="942" y="310" width="262" height="110" rx="10"/>
+  <text class="h" x="962" y="351">Worker 子进程</text><text class="p" x="962" y="385">校验身份、租约与库绑定</text>
+  <path class="line" d="M942 365H899"/>
+  <rect x="637" y="310" width="258" height="110" rx="10" fill="#eaf1fc" stroke="#4d6c9f" stroke-width="2" stroke-dasharray="6 4"/>
+  <text class="h" x="657" y="351">隔离 Chromium</text><text class="p" x="657" y="385">表单、翻页、详情与截图</text>
+  <path class="line" d="M637 365H594"/>
+  <rect class="box" x="336" y="310" width="254" height="110" rx="10"/>
+  <text class="h" x="356" y="351">宿主只读代理</text><text class="p" x="356" y="385">限定路径、参数与凭据</text>
+  <path class="line" d="M336 365H293"/>
+  <rect class="box" x="36" y="310" width="253" height="110" rx="10"/>
+  <text class="h" x="56" y="351">合成 CRM</text><text class="p" x="56" y="385">按当前工作区渲染 HTML</text>
+  <text class="s" x="36" y="466">03　核验记录与来源</text>
+  <path class="check" d="M162 420V429H367V484"/>
+  <path class="check" d="M766 420V453H536V484"/>
+  <text class="p" x="381" y="459">数据库快照</text>
+  <text class="p" x="790" y="459">已读取的行与页码</text>
+  <rect x="36" y="488" width="554" height="95" rx="10" fill="#def2ed" stroke="#94cbbf"/>
+  <text class="h" x="56" y="525">独立核验</text><text class="p" x="56" y="557">检查来源完整性、SQL 全字段比对和数据版本</text>
+  <path class="check" d="M590 535H633"/>
+  <rect class="box" x="637" y="488" width="258" height="95" rx="10"/>
+  <text class="h" x="657" y="525">证据归档</text><text class="p" x="657" y="557">日志、页面索引与截图</text>
+  <path class="check" d="M895 535H938"/>
+  <rect class="box" x="942" y="488" width="262" height="95" rx="10"/>
+  <text class="h" x="962" y="525">结果与离线回放</text><text class="p" x="962" y="557">从客户与工单定位原页</text>
+  <path d="M36 608H1204" stroke="#c0d2dd"/>
+  <text x="36" y="647" class="s">离线评测</text>
+  <text x="141" y="647" class="p">另用原始请求的预期目标判分。运行时的 SQL 核验只证明结果符合确认条件。</text>
+</svg>

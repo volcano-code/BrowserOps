@@ -462,3 +462,10 @@ def test_member_count_is_bounded(diagnostic: _Capture, monkeypatch: pytest.Monke
     (diagnostic.directory / "isolation-report.json").write_bytes(b"{}")
     with pytest.raises(EvidenceError, match="^evidence_too_large$"):
         diagnostic.build()
+
+
+def test_ordinary_archive_does_not_import_page_files(completed: _Capture) -> None:
+    original = completed.build()
+    (completed.directory / "customers-01.png").write_bytes(_PNG)
+    (completed.directory / "page-choices.json").write_text("[]")
+    assert completed.build() == original

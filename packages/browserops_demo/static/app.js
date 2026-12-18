@@ -710,7 +710,7 @@ async function downloadEvidence(runId, expectedSha, replay = false) {
     const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
     const actual = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
     if (!currentScope(generation)) throw staleRequest();
-    if (actual !== (replay ? response.headers.get("X-Replay-SHA256") : sha)) throw new Error("File verification failed. No file was saved.");
+    if (actual !== (replay ? response.headers.get("X-Replay-SHA256") : sha)) throw new Error(replay ? "回放文件校验失败，未保存文件。" : "Archive verification failed. No file was saved.");
     saveBlob(blob, replay ? `${runId}-replay.html` : `${runId}-evidence.zip`);
     notice(replay ? "网页回放已校验并下载。" : "Evidence archive verified and downloaded.");
   } catch (error) {

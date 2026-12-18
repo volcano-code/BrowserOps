@@ -10,27 +10,29 @@ the agent has no tools for them.
 
 ## Chinese request to verified result
 
-The [workbench example](ROUND17.md) distinguishes customer priority from ticket
+The [workbench example](ROUND24.md) distinguishes customer priority from ticket
 priority. In a secure session, an optional parser sees only the instruction and
 one optional clarification. The host validates every field, checks customer ID
 provenance and reconciles explicit day, customer and ticket constraints. The
 operator previews the applied goal. A scoped confirmation token refers to the
 server-held task. The client cannot supply replacement filters on confirmation.
 
-```mermaid
-flowchart TD
-    U["Operator"] --> P["Opt-in model and contract checks"]
-    P -->|clarify once| U
-    P -->|refuse or unsupported| Stop["No queue entry"]
-    P -->|preview| V["Confirm applied filters"]
-    V --> Q["Workspace queue and lease"]
-    Q --> W["Worker checks current authority"]
-    W --> R["Read tools via Playwright and host broker"]
-    R --> O["Observed rows and run journal"]
-    O --> G["Independent coverage and database checks"]
-    DB[("Synthetic CRM")] --> G
-    G --> E["Verified rows and evidence, or failure"]
-```
+![Confirmed web reads, isolation and verification](workbench-architecture.svg)
+
+The server records the read path on the queue row. The typed form uses the
+existing API registry. Confirmed Chinese requests use the HTML renderer scoped
+to the active workspace. The worker selects a fixed sequence of authorized tools
+and visits only the two tables and their stylesheet. A configured model may map
+unfamiliar labels to visible candidates. The agent never chooses a navigation URL.
+The host broker checks the current route policy before making each request.
+The application rechecks attempt authority inside each business read.
+
+The host grader compares every source and final record with the database.
+A second SQL query checks the confirmed goal. A page index binds result rows to
+screenshots. After queue completion the evidence vault seals the runtime journal,
+screenshots, choice records when present and isolation report. An authorized
+download builds the replay from that sealed ZIP and the installed HTML template.
+Neither the current CRM contents nor the raw attempt folder supply replay data.
 
 During evaluation, a second check compares these results with the reference
 intent. That distinction catches a correct answer to the wrong query. The

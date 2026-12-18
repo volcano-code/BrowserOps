@@ -1,41 +1,55 @@
 # BrowserOps
 
-**面向客服工作台的中文只读 Agent**　Python 3.12 · FastAPI · Pydantic · Playwright · SQLite · Ollama
+**可核验的中文 Web Agent**　[工作台指南](docs/ROUND24.md) · [系统架构](docs/ARCHITECTURE.md) · [评测方法](docs/ROUND23.md) · [GitHub Actions](https://github.com/volcano-code/BrowserOps/actions)
 
-一句“高优先级”会改变最终的回访名单。在同一份合成 CRM 中，固定“至少 14 天未联系、还有未结工单”，要求**客户**优先级高得到 8 人，要求**工单**优先级高得到 4 人。两份名单只有 3 人重合。BrowserOps 在执行前分别展示这两个条件，用户确认后才会入队。
+> 查找至少 14 天未联系、仍有高优先级未结工单的客户。
 
-![在工作台核对客户级别、联系时间和工单筛选条件](docs/intent-preview-zh.png)
+“高优先级”修饰客户还是工单？在同一份扩展合成数据中，限制客户等级得到 **8 人**，限制工单等级得到 **4 人**，只有 **3 人**重合。BrowserOps 先把两类条件分开展示。用户确认后，隔离 Chromium 才开始翻页、展开详情并关联客户和工单。点击回放中的编号可以找到原始截图。
 
-**端到端体验**　[从中文请求开始](docs/ROUND23.md)，确认范围后让 Chromium 读取客户和工单网页，独立 SQL 核验完整结果，再从每一行回到原始截图。可使用本机 Qwen3 或 Llama 3。
+![在工作台区分客户级别与工单级别](docs/intent-preview-zh.png)
 
-**网页演示**　把“客户编号”换成“客户代码”后，Agent 从当前表头中重新定位字段。遇到重复表头会停止。可离线回放每条结果的来源截图和模型选择。[运行演示与检查失败案例](docs/ROUND22.md)
+## 快速体验
 
-[R22 语义定位与视觉对照](docs/ROUND22.md) · [R21 配对评测与消融](docs/ROUND21.md) · [R20 页面级 ReAct 与纠错对照](docs/ROUND20.md) · [R19 网页实操与离线回放](docs/ROUND19.md) · [多模型对照与工具约束](docs/ROUND18.md) · [中文演示与评测](docs/ROUND17.md) · [业务与运行时架构](docs/ARCHITECTURE.md) · [本地模型配置](docs/ROUND14-15.md) · [三方案复现](docs/ROUND16.md)
+在 Linux 上使用 Python 3.12 和 uv。下面的命令启动临时合成 CRM，在真实 Chromium 内执行一次跨表查询，无需模型凭据。每次使用新的输出目录。
 
-```mermaid
-flowchart LR
-    U["中文请求"] --> M["模型提议与字段校验"]
-    M -->|信息不足| Q["一次补答"]
-    Q --> M
-    M -->|写入或超范围| S["停止并说明"]
-    M -->|只读目标| P["用户核对条件"]
-    P -->|确认| W["工作区队列"]
-    W --> B["隔离 Chromium 与只读代理"]
-    B --> V["结果与证据"]
-    D[("合成业务库")] --> G["独立核验"]
-    G --> V
+```bash
+uv sync --locked --dev
+uv run --no-sync playwright install --with-deps chromium
+uv run --no-sync python -m browserops_agent.webdemo --output artifacts/first-read
 ```
 
-BrowserOps is a single-host application for controlled, verifiable customer workflows.
-It supports five typed queries over a synthetic CRM. An optional model translates
-Chinese instructions into explicit filters. The operator can inspect the scope
-before submitting the task. A separate grader compares full records with the
-database snapshot. The evaluator also checks the original task intent.
+打开 `artifacts/first-read/replay.html`，选择 CUST-0005，再点两张关联工单。默认演示使用 100 位客户、70 张工单的扩展数据。它与登录工作台的初始 60 张工单数据不同。
 
-The authenticated application supports separate human approval and execution of
-follow-up proposals. Those write APIs are outside the read-only agent's tool set.
-The default setup needs no model credentials. See the local demo below or the
-[three-way study](docs/ROUND17.md) for task-level evidence and limitations.
+本机已有 Ollama 和 Qwen3 时，可以输入自然语言。在终端检查模型提出的条件，输入“确认”后执行。
+
+```bash
+uv run --no-sync python -m browserops_agent.webflow \
+  '请列出至少 14 天未联系且仍有未结工单的客户，只计算高优先级工单。' \
+  --layout semantic --ollama qwen3:8b-q4_K_M --output artifacts/first-query
+```
+
+这两条演示命令只访问临时合成环境。登录工作台需要 Linux 用户命名空间与 bubblewrap，具体见[工作台启动与验收](docs/ROUND24.md)。
+
+## 执行与核验
+
+![中文确认、隔离网页读取、独立核验与归档回放](docs/workbench-architecture.svg)
+
+- **工作台**使用 FastAPI、Pydantic 和 SQLite。中文查询确认后保存不可变目标，Worker 持租约执行。普通表单保留结构化 API 路径。
+- **网页读取**使用 Playwright。规则处理常规控件，模型定位模式只在名称失配时请求候选选择。已确认目标限制可用工具。逐页 ReAct、重选与历史消融有[单独实验入口](docs/ROUND20.md)。
+- **核验**逐次检查来源，按确认范围比对完整 SQL 参考行。离线评测另外按原始请求判分，捕捉“执行正确、范围错误”的案例。回放从有权限且未过期的工作区归档生成。
+
+## 本地真实模型首测
+
+同一套自编合成 CRM 任务，各模型每题运行一次。共 36 个场景，24 道可完成查询包含补答和空结果，另 12 道需停止、取消或说明原因。确认由脚本模拟。这里报告的是 [R23 本地端到端路径](docs/ROUND23.md)的首测，工作台隔离验收另计。
+
+| 模型 | 完成查询 | 其余场景按预期处理 | 错误交付 |
+|---|---:|---:|---:|
+| Qwen3 8B | 22/24 | 11/12 | 0 |
+| Llama 3 8B | 19/24 | 7/12 | 2 |
+
+一次补答丢掉了“未结”条件，另一次把“9 天或更久”变成了 10 天。修复后同题回归，两款模型分别完成 22/24、21/24，错误交付均为 0。回归复用了首测题目。原始题目与逐题记录留在本地，公开仓库提供开发样例、评分器和自动化测试。结果限于五类查询与受控合成页面，真实外部 CRM、任意网站泛化和生产承载能力尚未验证。
+
+[网页基线](docs/ROUND19.md) · [ReAct](docs/ROUND20.md) · [配对评测与消融](docs/ROUND21.md) · [多模态定位](docs/ROUND22.md) · [原始请求评分](docs/ROUND23.md) · [工作台集成](docs/ROUND24.md) · [本地模型配置](docs/ROUND14-15.md)
 
 ## What works today
 
@@ -73,7 +87,7 @@ a private backup after deleting the original data directory. See the
 [installation guide](deploy/README.md). Candidate artifacts are not an automatic
 production release; TLS, off-host backups and host capacity remain deployment work.
 
-## Quick start: an independently checked run
+## Structured API demo
 
 Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), and a Linux/cloud
 environment for the synthetic demo helper. The authenticated worker also needs the
@@ -243,7 +257,9 @@ not accepted. The default public origin is `https://localhost:3100`; the default
 worker origin follows it. An explicit `BROWSEROPS_AGENT_ORIGIN` must pass the same
 transport validation and the database-binding handshake.
 
-The fixture provider remains the default. Compatible queue tasks require
+The fixture provider remains the default. For Chinese page reads enable
+`BROWSEROPS_INTENT_ENABLED=1` in the API and configure the model for preview.
+See [the workbench guide](docs/ROUND24.md) for both execution modes. Compatible queue tasks require
 `BROWSEROPS_AGENT_ALLOW_COMPATIBLE=1` in both API and worker environments and the
 model settings above. Calls may incur charges, including repeated requests after
 lease recovery. This runtime still uses multiple processes on one host. Its browser

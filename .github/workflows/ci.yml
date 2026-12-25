@@ -79,7 +79,7 @@ jobs:
         run: uv run --no-sync python -m compileall -q packages scripts evals
       - name: Preserve reports and synthetic execution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browserops-round13-evidence
           path: |
@@ -135,7 +135,7 @@ jobs:
           --total-timeout-seconds 600
       - name: Preserve runtime reports and synthetic execution evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browserops-round13-runtime
           path: |
@@ -218,7 +218,7 @@ jobs:
         if: always()
         run: sudo systemctl stop browserops-worker@operations.service browserops-api.service || true
       - name: Preserve candidate package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always() && steps.build_candidate.outcome == 'success'
         with:
           name: browserops-round13-package
@@ -226,7 +226,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Preserve allowlisted deployment acceptance evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: browserops-round13-release

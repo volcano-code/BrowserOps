@@ -1,0 +1,200 @@
+[
+  {
+    "task": "I need a desktop printer.",
+    "items": [
+      {"title": "Desktop printer maintenance kit", "keep": false},
+      {"title": "Office bundle: desktop printer and paper tray", "keep": true},
+      {"title": "Desktop printer with ink cartridges", "keep": true},
+      {"title": "Desktop printer ink cartridges", "keep": false},
+      {"title": "Paper tray for desktop printer", "keep": false},
+      {"title": "Compact desktop printer", "keep": true}
+    ]
+  },
+  {
+    "task": "Show me protective cases for a violin sold without the instrument.",
+    "items": [
+      {"title": "Protective case for violin", "keep": true},
+      {"title": "Student outfit: violin, case and bow", "keep": false},
+      {"title": "Hard violin case", "keep": true},
+      {"title": "Violin case with accessory pocket", "keep": true},
+      {"title": "Violin", "keep": false},
+      {"title": "Violin in a protective case", "keep": false}
+    ]
+  },
+  {
+    "task": "I want to buy a sewing machine.",
+    "items": [
+      {"title": "Starter set including a sewing machine and spare needles", "keep": true},
+      {"title": "Sewing machine accessory kit with needles and bobbins", "keep": false},
+      {"title": "Sewing machine with extension table", "keep": true},
+      {"title": "Sewing machine dust cover", "keep": false},
+      {"title": "Pedal compatible with a sewing machine", "keep": false},
+      {"title": "Portable sewing machine", "keep": true}
+    ]
+  },
+  {
+    "task": "Find a complete espresso machine.",
+    "items": [
+      {"title": "Espresso machine supplied with a spare filter", "keep": true},
+      {"title": "Espresso machine cleaning kit", "keep": false},
+      {"title": "Espresso machine", "keep": true},
+      {"title": "Espresso machine replacement filter", "keep": false},
+      {"title": "Milk jug for an espresso machine", "keep": false},
+      {"title": "Coffee station set featuring an espresso machine and tamper", "keep": true}
+    ]
+  },
+  {
+    "task": "Find offers for an action camera.",
+    "items": [
+      {"title": "Waterproof action camera", "keep": true},
+      {"title": "Action camera with helmet mount", "keep": true},
+      {"title": "Outdoor kit: action camera, strap and protective shell", "keep": true},
+      {"title": "Action camera lens protector", "keep": false},
+      {"title": "Waterproof housing for an action camera", "keep": false},
+      {"title": "Action camera helmet mount", "keep": false}
+    ]
+  },
+  {
+    "task": "I want a remote control sold separately for a projector.",
+    "items": [
+      {"title": "Projector remote control", "keep": true},
+      {"title": "Replacement remote control for projector", "keep": true},
+      {"title": "Projector", "keep": false},
+      {"title": "Remote control included with portable projector", "keep": false},
+      {"title": "Projector with remote control", "keep": false},
+      {"title": "Projector remote control with wrist strap", "keep": true}
+    ]
+  },
+  {
+    "task": "I already have a tent and need a storage bag for it.",
+    "items": [
+      {"title": "Tent storage bag with carrying handles", "keep": true},
+      {"title": "Tent", "keep": false},
+      {"title": "Tent packed in a storage bag", "keep": false},
+      {"title": "Camping bundle featuring tent, storage bag and groundsheet", "keep": false},
+      {"title": "Tent storage bag", "keep": true},
+      {"title": "Waterproof storage bag for tent", "keep": true}
+    ]
+  },
+  {
+    "task": "Find me a kayak.",
+    "items": [
+      {"title": "Kayak with paddle and seat", "keep": true},
+      {"title": "Touring kayak", "keep": true},
+      {"title": "Kayak paddle", "keep": false},
+      {"title": "Kayak seat with back support", "keep": false},
+      {"title": "Kayak transport kit with roof pads and straps", "keep": false},
+      {"title": "Paddle and dry bag included with kayak", "keep": true}
+    ]
+  },
+  {
+    "task": "I'm shopping for an electric guitar.",
+    "items": [
+      {"title": "Padded gig bag for electric guitar", "keep": false},
+      {"title": "Electric guitar strings and picks set", "keep": false},
+      {"title": "Solid body electric guitar", "keep": true},
+      {"title": "Electric guitar with amplifier and cable", "keep": true},
+      {"title": "Electric guitar in a padded gig bag", "keep": true},
+      {"title": "Electric guitar pickguard decal", "keep": false}
+    ]
+  },
+  {
+    "task": "Find a replacement strap sold separately for a wristwatch.",
+    "items": [
+      {"title": "Wristwatch strap with buckle", "keep": true},
+      {"title": "Leather strap for a wristwatch", "keep": true},
+      {"title": "Wristwatch with leather strap", "keep": false},
+      {"title": "Wristwatch", "keep": false},
+      {"title": "Wristwatch gift set with spare replacement strap", "keep": false},
+      {"title": "Replacement wristwatch strap", "keep": true}
+    ]
+  },
+  {
+    "task": "I'm looking for a phone screen protector by itself.",
+    "items": [
+      {"title": "Phone bundle with case and screen protector", "keep": false},
+      {"title": "Phone screen protector with installation guide", "keep": true},
+      {"title": "Glass screen protector for phone", "keep": true},
+      {"title": "Phone with screen protector fitted", "keep": false},
+      {"title": "Phone screen protector", "keep": true},
+      {"title": "Phone", "keep": false}
+    ]
+  },
+  {
+    "task": "Show me listings that include a laptop.",
+    "items": [
+      {"title": "Decorative laptop lid skin", "keep": false},
+      {"title": "Lightweight laptop", "keep": true},
+      {"title": "Laptop sleeve with shoulder strap", "keep": false},
+      {"title": "Laptop with protective sleeve", "keep": true},
+      {"title": "Laptop and wireless mouse bundle", "keep": true},
+      {"title": "Wireless mouse for a laptop", "keep": false}
+    ]
+  },
+  {
+    "task": "Look for a bicycle I can ride.",
+    "items": [
+      {"title": "Commuter set including bicycle, helmet and lock", "keep": true},
+      {"title": "Bicycle with a front basket", "keep": true},
+      {"title": "Handlebar basket for a bicycle", "keep": false},
+      {"title": "City bicycle", "keep": true},
+      {"title": "Bicycle light and lock package", "keep": false},
+      {"title": "Bicycle frame sticker set", "keep": false}
+    ]
+  },
+  {
+    "task": "I only need a stand for a tablet.",
+    "items": [
+      {"title": "Tablet stand with cable holder", "keep": true},
+      {"title": "Tablet with folding stand", "keep": false},
+      {"title": "Adjustable stand for a tablet", "keep": true},
+      {"title": "Tablet", "keep": false},
+      {"title": "Tablet and stand bundle", "keep": false},
+      {"title": "Folding tablet stand", "keep": true}
+    ]
+  },
+  {
+    "task": "Find a replacement blade for a food processor, sold apart from the appliance.",
+    "items": [
+      {"title": "Replacement chopping blade for food processor", "keep": true},
+      {"title": "Food processor blade with protective sheath", "keep": true},
+      {"title": "Food processor replacement blade", "keep": true},
+      {"title": "Food processor", "keep": false},
+      {"title": "Food processor with replacement blade", "keep": false},
+      {"title": "Kitchen set including food processor and spare blade", "keep": false}
+    ]
+  },
+  {
+    "task": "I need a cover for a barbecue grill and already own the grill.",
+    "items": [
+      {"title": "Barbecue grill cover with drawstring", "keep": true},
+      {"title": "Barbecue grill supplied with protective cover", "keep": false},
+      {"title": "Weatherproof cover for barbecue grill", "keep": true},
+      {"title": "Barbecue grill", "keep": false},
+      {"title": "Cover included with freestanding barbecue grill", "keep": false},
+      {"title": "Barbecue grill cover", "keep": true}
+    ]
+  },
+  {
+    "task": "Please find a decorative sticker sold on its own for my skateboard.",
+    "items": [
+      {"title": "Decorative sticker for skateboard", "keep": true},
+      {"title": "Skateboard deck sticker with floral pattern", "keep": true},
+      {"title": "Skateboard with decorative sticker applied", "keep": false},
+      {"title": "Skateboard", "keep": false},
+      {"title": "Skateboard sticker", "keep": true},
+      {"title": "Skateboard package with matching sticker", "keep": false}
+    ]
+  },
+  {
+    "task": "Which offers include a robot vacuum?",
+    "items": [
+      {"title": "Robot vacuum replacement brushes", "keep": false},
+      {"title": "Robot vacuum maintenance pack: filters and cleaning tool", "keep": false},
+      {"title": "Charging dock for robot vacuum", "keep": false},
+      {"title": "Home cleaning bundle including robot vacuum and spare brushes", "keep": true},
+      {"title": "Robot vacuum with charging dock", "keep": true},
+      {"title": "Robot vacuum", "keep": true}
+    ]
+  }
+]

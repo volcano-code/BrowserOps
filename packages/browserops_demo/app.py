@@ -37,6 +37,7 @@ from .intent_workbench import (
     IntentPreview,
     IntentWorkbench,
 )
+from .market import MarketLab, MarketQuestion
 from .monitoring import MonitoringService, prometheus_metrics
 from .operation_service import ApprovedOperationService
 from .operational_store import OperationalError
@@ -179,12 +180,18 @@ def create_app(
     config: SecurityConfig | None = None,
     identity: IdentityStore | None = None,
     registry: WorkspaceRegistry | None = None,
+    *,
+    market_lab: MarketLab | None = None,
 ) -> FastAPI:
     security = (
         config
         if config is not None
         else (registry.config if registry is not None else SecurityConfig.from_env())
     )
+    if market_lab is not None and (
+        security.mode != "secure" or not security.public_origin.startswith("http://127.0.0.1:")
+    ):
+        raise ValueError("market lab requires a secure loopback workbench")
     if registry is not None and registry.config != security:
         raise ValueError("application and registry security configurations must match")
     if registry is not None and identity is not None and identity is not registry.identity:
@@ -224,6 +231,8 @@ def create_app(
         try:
             yield
         finally:
+            if market_lab is not None:
+                market_lab.close()
             # Factory-owned resources hold the deployment's maintenance guard
             # throughout service lifetime. Injected resources remain caller-owned.
             close_owned_resources()
@@ -525,12 +534,71 @@ def create_app(
             raise HTTPException(status_code=404, detail="operation not found")
         return operation
 
+    if market_lab is not None:
+        lab = market_lab
+
+        def market_owner(auth: Authority):
+            if not auth.session_token or not auth.context:
+                raise HTTPException(403, "interactive account required")
+            return auth.user_id, auth.workspace_id, auth.data_binding
+
+        def market_permission(auth: Authority):
+            owner = market_owner(auth)
+            token = auth.session_token
+
+            def permitted():
+                if not identities or not workspaces or not token:
+                    return False
+                grant = identities.authenticate_session(token)
+                return bool(
+                    grant and grant.user["id"] == owner[0]
+                    and workspaces.get(owner[1]).data_binding == owner[2]
+                    and allows(identities.membership(owner[0], owner[1]), "agent.submit")
+                )
+
+            return permitted
+
+        @application.get("/api/market")
+        def list_market(auth: Annotated[Authority, Depends(require("agent.submit"))]):
+            return lab.history(market_owner(auth))
+
+        @application.post("/api/market/{uid}/resume", status_code=202)
+        def resume_market(
+            uid: str, auth: Annotated[Authority, Depends(require("agent.submit"))]
+        ):
+            return lab.resume(market_owner(auth), uid, market_permission(auth))
+
+        @application.post("/api/market", status_code=202)
+        def start_market(
+            payload: MarketQuestion, auth: Annotated[Authority, Depends(require("agent.submit"))]
+        ):
+            return lab.start(market_owner(auth), payload, market_permission(auth))
+
+        @application.get("/api/market/{uid}")
+        def read_market(uid: str, auth: Annotated[Authority, Depends(require("agent.submit"))]):
+            return lab.read(market_owner(auth), uid)
+
+        @application.delete("/api/market/{uid}")
+        def cancel_market(uid: str, auth: Annotated[Authority, Depends(require("agent.cancel"))]):
+            return lab.read(market_owner(auth), uid, cancel=True)
+
     @application.get("/", include_in_schema=False)
     def index() -> HTMLResponse:
         # Only an explicit server-side demo configuration permits an auth-free
         # workbench bootstrap. The static template itself defaults to secure.
         mode = "demo" if security.mode == "demo" else "secure"
         markup = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        if market_lab is not None:
+            panel = (STATIC_DIR / "market.html").read_text(encoding="utf-8")
+            markup = markup.replace('<form id="intent-form"', panel + '<form id="intent-form"', 1)
+            markup = markup.replace(
+                "</head>", '<link rel="stylesheet" href="/static/market.css" /></head>', 1
+            )
+            markup = markup.replace(
+                '<script src="/static/app.js"',
+                '<script src="/static/market.js" defer></script><script src="/static/app.js"',
+                1,
+            )
         return HTMLResponse(
             markup.replace('data-auth-mode="secure"', f'data-auth-mode="{mode}"', 1)
         )

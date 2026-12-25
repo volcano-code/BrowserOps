@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title desc">
+<title id="title">BrowserOps 双路径架构</title><desc id="desc">合成 CRM 在用户确认后由隔离浏览器读取，通过 SQL 和截图核验。四店实验在独立进程内规划和检索，提交本地表单，通过回执和独立标注分别判定送达与正确性。</desc>
+<defs><marker id="end" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#698297"/></marker></defs>
+<rect width="1200" height="720" rx="20" fill="#f1f5f7"/>
+<g font-family="Noto Sans CJK SC,Microsoft YaHei,PingFang SC,Arial,sans-serif">
+<text x="36" y="50" font-size="30" fill="#12314b" font-weight="700">BrowserOps</text>
+<text x="251" y="49" font-size="26" fill="#12314b" font-weight="400">一次任务如何执行与核验</text>
+<rect x="36" y="78" width="1128" height="88" rx="12" fill="#102d46"/>
+<text x="60" y="114" font-size="24" fill="white" font-weight="700">FastAPI 工作台</text>
+<text x="60" y="144" font-size="19" fill="#c3dce7" font-weight="400">身份校验与工作区授权</text>
+<path d="M332 122L397 122" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<text x="446" y="114" font-size="24" fill="white" font-weight="700">SQLite 持久队列</text>
+<text x="446" y="144" font-size="19" fill="#c3dce7" font-weight="400">任务租约、取消与重试</text>
+<path d="M718 122L783 122" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<text x="832" y="114" font-size="24" fill="white" font-weight="700">执行进程</text>
+<text x="832" y="144" font-size="19" fill="#c3dce7" font-weight="400">检查权限与任务预算</text>
+<path d="M310 166L310 190" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="36" y="195" width="548" height="50" rx="12" fill="#006858"/>
+<text x="56" y="229" font-size="24" fill="white" font-weight="700">合成 CRM</text>
+<text x="397" y="228" font-size="19" fill="white" font-weight="400">中文只读查询</text>
+<rect x="36" y="261" width="548" height="82" rx="12" fill="white"/>
+<text x="55" y="295" font-size="19" fill="#006858" font-weight="700">01</text>
+<text x="103" y="295" font-size="23" fill="#006858" font-weight="700">确认查询条件</text>
+<text x="103" y="324" font-size="18" fill="#34516a" font-weight="400">意图解析、必要时补答，冻结用户确认的范围</text>
+<path d="M70 341L70 357" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="36" y="360" width="548" height="82" rx="12" fill="white"/>
+<text x="55" y="394" font-size="19" fill="#006858" font-weight="700">02</text>
+<text x="103" y="394" font-size="23" fill="#006858" font-weight="700">隔离浏览器读取</text>
+<text x="103" y="423" font-size="18" fill="#34516a" font-weight="400">只读代理与 Chromium，翻页并关联客户和工单</text>
+<path d="M70 440L70 456" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="36" y="459" width="548" height="82" rx="12" fill="white"/>
+<text x="55" y="493" font-size="19" fill="#006858" font-weight="700">03</text>
+<text x="103" y="493" font-size="23" fill="#006858" font-weight="700">独立核验</text>
+<text x="103" y="522" font-size="18" fill="#34516a" font-weight="400">逐项检查来源，再与 SQL 快照全字段比对</text>
+<path d="M70 539L70 555" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="36" y="558" width="548" height="82" rx="12" fill="white"/>
+<text x="55" y="592" font-size="19" fill="#006858" font-weight="700">04</text>
+<text x="103" y="592" font-size="23" fill="#006858" font-weight="700">交付结果</text>
+<text x="103" y="621" font-size="18" fill="#34516a" font-weight="400">工作区证据包、截图定位与离线回放</text>
+<path d="M890 166L890 190" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="616" y="195" width="548" height="50" rx="12" fill="#3056a0"/>
+<text x="636" y="229" font-size="24" fill="white" font-weight="700">WebMall 四店</text>
+<text x="977" y="228" font-size="19" fill="white" font-weight="400">英文实验入口</text>
+<rect x="616" y="261" width="548" height="82" rx="12" fill="white"/>
+<text x="635" y="295" font-size="19" fill="#3056a0" font-weight="700">01</text>
+<text x="683" y="295" font-size="23" fill="#3056a0" font-weight="700">制定检索计划</text>
+<text x="683" y="324" font-size="18" fill="#34516a" font-weight="400">本地 32B 解析需求，规划检索与候选复核</text>
+<path d="M650 341L650 357" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="616" y="360" width="548" height="82" rx="12" fill="white"/>
+<text x="635" y="394" font-size="19" fill="#3056a0" font-weight="700">02</text>
+<text x="683" y="394" font-size="23" fill="#3056a0" font-weight="700">访问商品详情</text>
+<text x="683" y="423" font-size="18" fill="#34516a" font-weight="400">Playwright 读取页面，混合检索并重排候选</text>
+<path d="M650 440L650 456" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="616" y="459" width="548" height="82" rx="12" fill="white"/>
+<text x="635" y="493" font-size="19" fill="#3056a0" font-weight="700">03</text>
+<text x="683" y="493" font-size="23" fill="#3056a0" font-weight="700">决定提交集合</text>
+<text x="683" y="522" font-size="18" fill="#34516a" font-weight="400">核对型号与变体，R43 可按需求调整取舍</text>
+<path d="M650 539L650 555" fill="none" stroke="#698297" stroke-width="2.5" marker-end="url(#end)"/>
+<rect x="616" y="558" width="548" height="82" rx="12" fill="white"/>
+<text x="635" y="592" font-size="19" fill="#3056a0" font-weight="700">04</text>
+<text x="683" y="592" font-size="23" fill="#3056a0" font-weight="700">回读本地表单</text>
+<text x="683" y="621" font-size="18" fill="#34516a" font-weight="400">回执确认送达，带标注的评测另判正确性</text>
+<text x="37" y="691" font-size="18" fill="#12314b" font-weight="700">边界</text>
+<text x="108" y="691" font-size="18" fill="#385872" font-weight="400">CRM 写入需独立人工审批。购物只使用本地测试表单。提交状态不明时暂停，避免重复执行。</text>
+</g></svg>

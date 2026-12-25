@@ -1,0 +1,29 @@
+#market-lab{margin:0 0 22px;padding:24px;border-top:3px solid #0f8279;min-width:0;overflow-wrap:anywhere}
+#market-lab h3{margin:5px 0;font-size:21px;letter-spacing:.01em}
+.mk-head,.mk-actions,.mk-slider{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mk-head{justify-content:space-between}.mk-actions{align-items:end;margin-top:14px}
+.mk-actions label{min-width:min(100%,230px);margin-right:auto}
+.mk-chip{color:#12574f;font-size:12px;background:#e2f4ee;padding:6px 12px;border-radius:20px}
+.mk-note,#market-lab summary,#market-number{font-size:13px;color:#516077;line-height:1.65}
+#market-lab textarea{width:100%;resize:vertical;font:inherit;line-height:1.6;padding:10px 13px}
+#market-status:not(:empty),#market-plan{padding:12px 0 0;margin-top:12px;border-top:1px solid #e0e6ee;font-size:14px;font-weight:600}
+#market-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin:16px 0}
+#market-stats span{padding:12px 14px;background:#f0f6f7;border-radius:8px;color:#416068;font-size:12px}
+#market-stats b{display:block;color:#152d38;font-size:21px;font-variant-numeric:tabular-nums}
+#market-lab summary{font-weight:650;cursor:pointer}
+#market-lab .mk-slider{display:flex;flex-direction:row;align-items:center;margin:12px 0}
+#market-lab input[type=range]{flex:1;min-width:70px;height:15px;padding:0;accent-color:#0f8279}
+#market-steps{max-height:245px;overflow:auto;background:#f7f9fc;border:1px solid #e1e6ed;border-radius:8px;font-size:13px;line-height:1.7;padding:10px 16px 10px 42px}
+#market-steps li{padding:5px 0 5px 6px;color:#425166}
+#market-steps li:last-child{color:#00685d;font-weight:600}
+#market-receipt article{border:1px solid #d4e6df;border-radius:10px;margin:10px 0;padding:14px;line-height:1.6}
+#market-receipt code{display:block;font-size:12px;color:#46636b;overflow-wrap:anywhere}
+#market-receipt p{font-size:13px;margin:9px 0;color:#516077}
+#market-lab .mk-history{border-top:1px solid #dde4ea;margin-top:16px;padding-top:12px;align-items:end}
+#market-lab .mk-history label{min-width:0;flex:1 1 245px;max-width:100%}
+#market-lab .mk-history select{display:block;min-width:0;width:100%;text-overflow:ellipsis}
+.mk-routing{padding:15px 18px;margin:12px 0;background:#f1f9f8;border-radius:10px;border-left:3px solid #118479;color:#18554f;font-size:14px;line-height:1.6}
+.mk-routing strong,.mk-routing details b{margin-right:14px}
+.mk-routing>b{display:block;color:#95450e}
+.mk-routing details div{border-top:1px solid #cde4e0;margin-top:8px;padding-top:8px;font-size:13px}
+.mk-routing small{display:block;color:#4b596b;font-size:12px}

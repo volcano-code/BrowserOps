@@ -167,3 +167,24 @@ def test_cpu_resource_adapter_never_modifies_instructions():
     assert adjusted["options"] == {**request["options"], "num_gpu": 0, "num_thread": 4}
     with pytest.raises(ValueError):
         cpu29.tune(request | {"model": "other"})
+
+
+@pytest.mark.parametrize("route", ["/api/tags", "/api/version", "/api/show", "/api/chat"])
+def test_vision_adapter_forwards_fixed_api_routes(route):
+    from unittest.mock import Mock
+
+    handler = Mock(path=route)
+    if route in ("/api/tags", "/api/version"):
+        cpu29.Adapter.do_GET(handler)
+    else:
+        body = {"model": cpu29.vision28.MODEL}
+        if route == "/api/chat":
+            body.update(
+                stream=False, options={"temperature": 0, "num_ctx": 4096, "num_predict": 128}
+            )
+        payload = json.dumps(body).encode()
+        handler.headers = {"Content-Length": str(len(payload))}
+        handler.rfile.read.return_value = payload
+        cpu29.Adapter.do_POST(handler)
+    handler.forward.assert_called_once()
+    assert handler.forward.call_args.args[0] == route

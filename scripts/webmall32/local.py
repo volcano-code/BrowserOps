@@ -10,8 +10,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
-import secrets
 import shutil
 import subprocess
 import tarfile
@@ -85,11 +83,7 @@ def bindings(kind):
         if kind == f"db{i}":
             return {f"data/db{i}/data": "/var/lib/mysql"}
         if kind == f"wp{i}":
-            return {
-                f"data/wp{i}": "/bitnami/wordpress",
-                f"private/db{i}": "/run/secrets/localdb",
-                f"private/bootstrap{i}": "/run/secrets/bootstrap",
-            }
+            return {f"data/wp{i}": "/bitnami/wordpress"}
     raise ValueError("unknown service")
 
 
@@ -101,6 +95,15 @@ def check_workspace(kind, info, work):
         (str(root / relative), destination) for relative, destination in bindings(kind).items()
     }
     actual = {(m["Source"], m["Destination"]) for m in info["Mounts"] if m["Type"] == "bind"}
+    if kind in {f"wp{i}" for i in SHOPS} and actual != expected:
+        # Only an exact pair of legacy mounts, under the same work root, is valid.
+        i = int(kind[2:])
+        expected.update(
+            {
+                (str(root / f"private/db{i}"), "/run/secrets/localdb"),
+                (str(root / f"private/bootstrap{i}"), "/run/secrets/bootstrap"),
+            }
+        )
     if actual != expected or any(
         not Path(src).exists() or Path(src).resolve() != Path(src) for src, _ in expected
     ):
@@ -391,29 +394,37 @@ define( 'DISABLE_WP_CRON', true );
         raise ValueError("unexpected wp-config")
     config = config.replace(marker, defaults + marker)
     path = folder / "wp-config.php"
-    path.write_text(config)
-    path.chmod(0o640)
-    private = Path("private").resolve()
-    private.mkdir(exist_ok=True, mode=0o700)
-    secret = re.search(r"define\(\s*'DB_PASSWORD',\s*'([^']+)'", config)
-    if secret is None:
-        raise ValueError("missing local database configuration")
-    key = private / f"db{i}"
-    key.write_text(secret[1])
-    key.chmod(0o640)
-    return key
+    # Create the pinned fixture's configuration privately, including on retry.
+    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as handle:
+        handle.write(config)
+    os.replace(handle.name, path)
+
+
+# Bitnami needs two bootstrap files. Materialize them only on the container's
+# private tmpfs, using its existing fixture configuration on every restart.
+# No credential values travel through docker arguments, logs or host-side copies.
+WP_START = r"""set -eu
+umask 077
+php <<'PHP'
+<?php
+$cfg = file_get_contents('/bitnami/wordpress/wp-config.php');
+if (!preg_match("/define\(\s*'DB_PASSWORD',\s*'([^']+)'/", $cfg, $match)) {
+    exit(1);
+}
+if (file_put_contents('/run/secrets/localdb', $match[1]) !== strlen($match[1]) ||
+    file_put_contents('/run/secrets/bootstrap', bin2hex(random_bytes(32))) !== 64) {
+    exit(1);
+}
+PHP
+exec /opt/bitnami/scripts/wordpress/entrypoint.sh /opt/bitnami/scripts/apache/run.sh
+"""
 
 
 def wordpress(up, i, download):
     if exists(f"wp{i}"):
         return
     folder = restore("wp", i, download)
-    key = local_config(up, i, folder)
-    # Bitnami requires a bootstrap password even for an existing installation.
-    bootstrap = key.with_name(f"bootstrap{i}")
-    if not bootstrap.exists():
-        bootstrap.write_text(secrets.token_urlsafe(32))
-        bootstrap.chmod(0o600)
+    local_config(up, i, folder)
     launch(
         f"wp{i}",
         896,
@@ -438,13 +449,15 @@ def wordpress(up, i, download):
         "WORDPRESS_HOSTNAME=localhost",
         "-e",
         "WORDPRESS_PASSWORD_FILE=/run/secrets/bootstrap",
-        "-v",
-        f"{bootstrap}:/run/secrets/bootstrap:ro",
-        "-v",
-        f"{key}:/run/secrets/localdb:ro",
+        "--tmpfs",
+        f"/run/secrets:rw,noexec,nosuid,nodev,size=64k,uid={os.getuid()},mode=0700",
         "-v",
         f"{folder}:/bitnami/wordpress",
+        "--entrypoint",
+        "/bin/bash",
         WP,
+        "-c",
+        WP_START,
     )
 
 

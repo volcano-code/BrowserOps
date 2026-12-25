@@ -72,3 +72,40 @@ def test_workspace_mismatch_prevents_writes_and_starts(tmp_path, monkeypatch, ki
         local.preflight(other)
     assert not other.exists()
     start.assert_not_called()
+
+
+def test_private_configuration_and_ephemeral_bootstrap(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "deployed_wp_config_local" / "shop_1.php"
+    source.parent.mkdir()
+    source.write_text("define( 'DB_PASSWORD', 'demo-fixture-value' );\nrequire_once ABSPATH;")
+    monkeypatch.setattr(local, "CONFIG_SHA", {1: local.sha(source)})
+    data = tmp_path / "wp"
+    data.mkdir()
+    launch = Mock()
+    monkeypatch.setattr(local, "launch", launch)
+    monkeypatch.setattr(local, "exists", lambda name: False)
+    monkeypatch.setattr(local, "restore", lambda *args: data)
+    local.wordpress(tmp_path, 1, False)
+    args = launch.call_args.args
+    assert "--tmpfs" in args and "/run/secrets:rw" in args[args.index("--tmpfs") + 1]
+    assert "demo-fixture-value" not in str(args)
+    assert not (tmp_path / "private").exists()
+    assert (data / "wp-config.php").stat().st_mode & 0o777 == 0o600
+    assert args[-1] == local.WP_START
+
+
+def test_legacy_store_accepts_only_complete_original_bindings(tmp_path):
+    mounts = []
+    for src, dest in [
+        ("data/wp1", "/bitnami/wordpress"),
+        ("private/db1", "/run/secrets/localdb"),
+        ("private/bootstrap1", "/run/secrets/bootstrap"),
+    ]:
+        host = tmp_path / src
+        host.parent.mkdir(parents=True, exist_ok=True)
+        host.touch()
+        mounts.append(dict(Source=str(host), Destination=dest, Type="bind"))
+    local.check_workspace("wp1", {"Mounts": mounts}, tmp_path)
+    with pytest.raises(ValueError, match="inconsistent"):
+        local.check_workspace("wp1", {"Mounts": mounts[:2]}, tmp_path)

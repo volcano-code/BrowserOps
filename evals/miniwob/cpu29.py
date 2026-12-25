@@ -37,7 +37,7 @@ class Adapter(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path not in ("/api/tags", "/api/version"):
             return self.send_error(404)
-        self.forward(None)
+        self.forward("/api/tags" if self.path == "/api/tags" else "/api/version", None)
 
     def do_POST(self) -> None:
         try:
@@ -53,12 +53,12 @@ class Adapter(BaseHTTPRequestHandler):
                 return self.send_error(404)
         except (ValueError, TypeError):
             return self.send_error(400)
-        self.forward(data)
+        self.forward("/api/chat" if self.path == "/api/chat" else "/api/show", data)
 
-    def forward(self, data: dict | None) -> None:
+    def forward(self, route: str, data: dict | None) -> None:
         try:
             with httpx.Client(base_url=self.server.upstream, timeout=88, trust_env=False) as client:
-                reply = client.request(self.command, self.path, json=data)
+                reply = client.get(route) if data is None else client.post(route, json=data)
         except httpx.HTTPError:
             return self.send_error(502)
         self.send_response(reply.status_code)

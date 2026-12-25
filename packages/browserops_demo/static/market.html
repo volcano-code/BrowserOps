@@ -1,0 +1,47 @@
+<section id="market-lab" class="panel" lang="zh-CN" hidden aria-labelledby="market-title">
+  <div class="mk-head"><div><div class="eyebrow">WEBMALL · LOCAL LAB</div>
+  <h3 id="market-title">四店采购助手</h3></div><span class="mk-chip">DeepSeek-R1 · 32B</span></div>
+  <p class="mk-note">在本机 WebMall 搜索四家店铺。只提交到测试表单，不下单。请使用英文，不要填写敏感信息。</p>
+  <form id="market-form">
+    <label>采购需求<textarea id="market-question" required rows="3" maxlength="1200" placeholder="Find the cheapest offer for a USB Bluetooth adapter across all four shops. Include any price ties."></textarea></label>
+    <div class="mk-actions">
+      <label>决策策略<select id="market-policy">
+        <option value="task43">R43 · 同款取舍（实验）</option>
+        <option value="entity42">R42 · 同款对齐（实验）</option>
+        <option value="intent41">R41.1 · 意图修订（实验）</option>
+        <option value="adaptive41">R41 · 自适应（实验）</option>
+        <option value="precision40">R40 · 精确匹配</option>
+        <option value="coverage40">R40 · 扩展候选 + 原核验</option>
+        <option value="judge40">R40 · 仅升级核验</option>
+        <option value="evidence39" selected>R39 · 证据约束</option>
+        <option value="adaptive38">R38 · 原策略</option>
+        <option value="legacy_review38">R38 检索 + R37 核验</option>
+      </select></label>
+      <button type="button" class="button button-quiet" id="market-sample">载入示例</button>
+      <button type="button" class="button button-quiet" id="market-group-sample">分型号比价示例</button>
+      <button type="button" class="button button-quiet" id="market-cross-sample">跨店同款示例</button>
+      <button type="submit" class="button button-primary" id="market-start">开始检索</button>
+      <button type="button" class="button button-secondary" id="market-cancel" hidden>取消执行</button>
+      <button type="button" class="button button-secondary" id="market-retry" hidden>重新连接</button>
+    </div>
+  </form>
+  <div class="mk-actions mk-history">
+    <label>我的任务<select id="market-history"><option value="">暂无记录</option></select></label>
+    <button type="button" class="button button-secondary" id="market-load">查看记录</button>
+    <button type="button" class="button button-quiet" id="market-refresh">刷新</button>
+    <button type="button" class="button button-primary" id="market-resume" hidden>从断点恢复</button>
+  </div>
+  <div role="status" aria-live="polite" id="market-status"></div>
+  <div id="market-output" hidden>
+    <div id="market-stats"></div>
+    <p id="market-plan"></p>
+    <div id="market-receipt"></div>
+    <details open><summary>执行过程与回放</summary>
+      <label class="mk-slider">回放进度 <input id="market-position" type="range" min="1" value="1" max="1" />
+        <output id="market-number"></output></label>
+      <ol id="market-steps"></ol>
+    </details>
+    <div class="mk-actions"><button class="button button-secondary" id="market-save" hidden>导出执行记录</button>
+    <span class="mk-note">任务记录保存在本机工作区。恢复时会核对已访问的商品页面。</span></div>
+  </div>
+</section>

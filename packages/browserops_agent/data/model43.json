@@ -1,0 +1,29 @@
+{
+  "tree": {
+    "cut": 0.1581894,
+    "left": {
+      "rules": {
+        "balanced": "guarded",
+        "precision": "guarded",
+        "recall": "selective"
+      },
+      "tasks": 30
+    },
+    "right": {
+      "rules": {
+        "balanced": "leader",
+        "precision": "leader",
+        "recall": "recover"
+      },
+      "tasks": 42
+    },
+    "rules": {
+      "balanced": "leader",
+      "precision": "leader",
+      "recall": "recover"
+    },
+    "split": "gap",
+    "tasks": 72
+  },
+  "version": 43
+}

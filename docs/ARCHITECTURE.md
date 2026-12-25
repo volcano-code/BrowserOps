@@ -1,6 +1,21 @@
 # BrowserOps architecture
 
-## Product boundary
+## Two execution paths
+
+![BrowserOps system overview](system-overview.svg)
+
+The CRM worker below runs confirmed business queries. An opt-in, source-only
+[WebMall workbench](../evals/miniwob/workbench39.py) uses a separate queue
+database and a local process for four test shops. It does not inherit the CRM
+worker's network isolation guarantees. The [market queue](../packages/browserops_demo/market_queue.py)
+shares the durable queue implementation. The [episode runner](../packages/browserops_agent/execution.py)
+binds a decision to its model input and a checkpoint to the execution configuration.
+Reading can resume from matching evidence. An unresolved submission requires
+review. The browser receipt establishes delivery, while the [independent evaluator](../evals/miniwob/audit43.py)
+scores labelled experiments. The default shopping policy remains R39. R43 is
+selectable and R43.1 is restricted to the follow-up study.
+
+## CRM product boundary
 
 BrowserOps targets a CRM and support workflow: inspect customer context, prepare a
 follow-up proposal, obtain approval, execute the authorized operation, verify the

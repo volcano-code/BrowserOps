@@ -57,6 +57,7 @@ function reportError(error) {
 }
 
 function clearWorkspace() {
+  if (typeof marketView !== "undefined") marketView?.reset();
   session.controller.abort();
   session.controller = new AbortController();
   session.generation += 1;
@@ -127,6 +128,7 @@ function showLogin(message = "Sign in to continue.", isError = false) {
 }
 
 function applyPermissions() {
+  if (typeof marketView !== "undefined") marketView?.show(can("agent.submit"));
   document.querySelectorAll("[data-permission]").forEach((node) => {
     node.hidden = !can(node.dataset.permission) || (node.dataset.permission === "members.manage" && session.mode === "demo");
   });
